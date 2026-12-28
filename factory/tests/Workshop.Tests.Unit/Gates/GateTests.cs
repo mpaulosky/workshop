@@ -7099,6 +7099,365 @@ public sealed class GateTests : IDisposable
 		}
 	}
 
+	// A process a job left running can plant a name where the Gate's copy goes, which is outside the sandbox: the copy
+	// ends there, whatever stands at the name, and the job's worktree is judged by a run of its own.
+	[Theory]
+	[InlineData("a link to a file", "flaky.tsv")]
+	[InlineData("a link to a name that isn't there", "flaky.tsv")]
+	[InlineData("a link to a file", ".started")]
+	[InlineData("a link to a name that isn't there", ".started")]
+	[InlineData("a link to a named pipe", ".started")]
+	[InlineData("a plain file", "summary.md")]
+	[InlineData("a plain file", ".started")]
+	[InlineData("a link to a file", "coverage/Cobertura.xml")]
+	[InlineData("a link to a folder", "coverage")]
+	[InlineData("a real folder", "coverage")]
+	[InlineData("swapped for a link to a folder", "")]
+	[InlineData("swapped for a link to a folder", "coverage")]
+	[InlineData("swapped for a link to a folder", "attachments/deep")]
+	public async Task GateJobAsync_NamePlantedInTheResultsCopy_OpensNothingAndJudgesTheJobsWorktree(
+		string what, string where)
+	{
+		// Arrange
+		using TempDirectory outside = await RunInBothPlacesAsync();
+		string[] before = Everything(outside.Path);
+		using TempDirectory aside = new();
+		bool swapped = what == "swapped for a link to a folder";
+		string? copy = null;
+		string? planted = null;
+		_atResultsStep = (step, path) =>
+		{
+			if (step != Gate.ResultsStep.FolderMade)
+			{
+				return;
+			}
+
+			copy ??= path;
+			string name = Path.Combine(copy, where);
+			if (planted is not null || path != (swapped ? name : Path.GetDirectoryName(name)))
+			{
+				return;
+			}
+
+			if (swapped)
+			{
+				Directory.Move(path, Path.Combine(aside.Path, "moved"));
+				name = path;
+			}
+
+			Plant(what, name, outside.Path);
+			planted = name;
+		};
+
+		// Act
+		Outcome<GateRun> outcome = await WithinPipeWaitAsync(() => MergeGateAsync(_tested.Path, push: true));
+
+		// Assert
+		planted.Should().NotBeNull("the row is about what stands there");
+		Everything(outside.Path).Should().Equal(before);
+		await JudgedInTheWorktreeAsync(outcome);
+	}
+
+	[Theory]
+	[InlineData("a link to a folder")]
+	[InlineData("a link to a name that isn't there")]
+	[InlineData("a plain file")]
+	[InlineData("a real folder")]
+	[InlineData("an empty folder")]
+	public async Task GateJobAsync_NamePlantedWhereTheResultsGo_EntersNothingAndJudgesTheJobsWorktree(string what)
+	{
+		// Arrange
+		using TempDirectory outside = await RunInBothPlacesAsync();
+		string[] before = Everything(outside.Path);
+		string results = Path.Combine(Worktree, "TestResults");
+		string[]? cleared = null;
+		string[]? planted = null;
+		string[]? atTheRun = null;
+		_atResultsStep = (step, path) =>
+		{
+			if (step == Gate.ResultsStep.BeforeMove)
+			{
+				cleared = Standing(path);
+				Plant(what, results, outside.Path);
+				planted = Standing(results);
+			}
+		};
+		_worktreeRun = () =>
+		{
+			atTheRun = Standing(results);
+			return WorktreeResults();
+		};
+
+		// Act
+		Outcome<GateRun> outcome = await MergeGateAsync(_tested.Path, push: true);
+
+		// Assert
+		cleared.Should().BeEmpty("the earlier results are gone right before the move into their place");
+		planted.Should().NotBeNullOrEmpty();
+		atTheRun.Should().Equal(planted);
+		Everything(outside.Path).Should().Equal(before);
+		await JudgedInTheWorktreeAsync(outcome);
+	}
+
+	[Theory]
+	[InlineData("a report of 0 bytes")]
+	[InlineData("a report cut off in its first element")]
+	[InlineData("a link to a report")]
+	[InlineData("a link to a folder with a report")]
+	[InlineData("a named pipe")]
+	[InlineData("a report its user may not read")]
+	[UnsupportedOSPlatform("windows")]
+	public async Task GateJobAsync_FreshReportCantBeRead_MakesNothingInTheJobsWorktree(string what)
+	{
+		// Arrange
+		using TempDirectory outside = await RunInBothPlacesAsync();
+		Assert.SkipWhen(
+			what == "a report its user may not read" && Environment.IsPrivilegedProcess, "Root reads any file.");
+		string pipe = Path.Combine(_scratch.Path, "pipe");
+		await PipeAsync(pipe);
+		string linked = Path.Combine(outside.Path, "Cobertura.xml");
+		string[]? before = null;
+		_freshRun = fresh =>
+		{
+			CommandResult run = FreshResults(fresh, fresh, reports: true);
+			File.WriteAllText(linked, Report(fresh, 1, 1, 1, 1, 0));
+			string coverage = Path.Combine(fresh, "TestResults", "coverage");
+			string report = Path.Combine(coverage, "Cobertura.xml");
+			switch (what)
+			{
+				case "a report of 0 bytes":
+					File.WriteAllText(report, string.Empty);
+					break;
+				case "a report cut off in its first element":
+					File.WriteAllText(report, "<coverage");
+					break;
+				case "a link to a report":
+					File.Delete(report);
+					File.CreateSymbolicLink(report, linked);
+					break;
+				case "a link to a folder with a report":
+					Directory.Delete(coverage, recursive: true);
+					Directory.CreateSymbolicLink(coverage, outside.Path);
+					break;
+				case "a named pipe":
+					File.Move(pipe, report, overwrite: true);
+					break;
+				default:
+					File.SetUnixFileMode(report, UnixFileMode.None);
+					break;
+			}
+
+			before = [.. Everything(outside.Path), .. EntriesByTheWorktree()];
+			return run;
+		};
+		List<string> made = [];
+		_atResultsStep = (_, path) => made.Add(path);
+		string[]? atTheRun = null;
+		_worktreeRun = () =>
+		{
+			atTheRun = [.. Everything(outside.Path), .. EntriesByTheWorktree()];
+			return WorktreeResults();
+		};
+
+		// Act
+		Outcome<GateRun> outcome = await WithinPipeWaitAsync(() => MergeGateAsync(_tested.Path, push: true));
+
+		// Assert
+		made.Should().BeEmpty("the report is read before the copy starts");
+		atTheRun.Should().Equal(before);
+		await JudgedInTheWorktreeAsync(outcome);
+	}
+
+	[Theory]
+	[InlineData("moved into place", 12)]
+	[InlineData("a copy that failed at a planted file", 13)]
+	[InlineData("a new folder swapped for a link", 13)]
+	[InlineData("a move that failed", 13)]
+	public async Task GateJobAsync_ResultsCopied_LeavesNoNewFolderAndNeverReusesItsName(string how, int tests)
+	{
+		// Arrange
+		using TempDirectory outside = await RunInBothPlacesAsync();
+		string[] before = Everything(outside.Path);
+		using TempDirectory aside = new();
+		string[] beside = EntriesByTheWorktree();
+		beside.Should().Contain(Path.Combine(Worktree, "TestResults"));
+		List<string> copies = [];
+		bool made = false;
+		_atResultsStep = (step, path) =>
+		{
+			if (step == Gate.ResultsStep.BeforeMove && how == "a move that failed")
+			{
+				Plant("a real folder", path, outside.Path);
+			}
+
+			if (step != Gate.ResultsStep.FolderMade || made)
+			{
+				return;
+			}
+
+			made = true;
+			copies.Add(path);
+			switch (how)
+			{
+				case "a copy that failed at a planted file":
+					Plant("a plain file", Path.Combine(path, "summary.md"), outside.Path);
+					break;
+				case "a new folder swapped for a link":
+					Directory.Move(path, Path.Combine(aside.Path, $"moved{copies.Count}"));
+					Plant("a link to a folder", path, outside.Path);
+					break;
+			}
+		};
+
+		// Act
+		Outcome<GateRun> first = await MergeGateAsync(_tested.Path, push: true);
+		string[] afterFirst = EntriesByTheWorktree();
+		File.Delete(Path.Combine(Folder.Path, "gate.json"));
+		made = false;
+		Outcome<GateRun> second = await MergeGateAsync(_tested.Path, push: true);
+
+		// Assert
+		foreach (Outcome<GateRun> outcome in new[] { first, second })
+		{
+			outcome.Value.Should().BeEquivalentTo(
+				new { Passed = true, Pushed = true, ErrorCode = (string?)null, Tests = tests }, outcome.Message);
+		}
+
+		copies.Should().HaveCount(2).And.OnlyHaveUniqueItems().And.AllSatisfy(
+			copy => copy.Should().MatchRegex("[^0-9a-f][0-9a-f]{32}$"));
+		copies[0][^32..].Should().NotBe(copies[1][^32..]);
+		afterFirst.Should().Equal(beside);
+		EntriesByTheWorktree().Should().Equal(beside);
+		Everything(outside.Path).Should().Equal(before);
+	}
+
+	[Fact]
+	public async Task GateJobAsync_CopiedReportSwappedForALink_WritesNothingThroughIt()
+	{
+		// Arrange
+		using TempDirectory outside = await RunInBothPlacesAsync();
+		string[] before = Everything(outside.Path);
+		string? report = null;
+		_atResultsStep = (step, path) =>
+		{
+			if (step == Gate.ResultsStep.FileWritten && Path.GetFileName(path) == "Cobertura.xml")
+			{
+				report = File.ReadAllText(path);
+				File.Delete(path);
+				Plant("a link to a file", path, outside.Path);
+			}
+		};
+
+		// Act
+		await MergeGateAsync(_tested.Path, push: true);
+
+		// Assert
+		XDocument.Parse(report!.TrimStart('\uFEFF')).Descendants("class").Attributes("filename")
+			.Select(file => file.Value).Should().Equal($"{Worktree}/src/UI/Program.cs");
+		report.Should().NotContain(AddedWorktrees().Should().ContainSingle().Subject);
+		Everything(outside.Path).Should().Equal(before);
+	}
+
+	// A recording run whose fresh results hold a folder two levels down too, with results of an earlier run in the
+	// worktree and a run there that writes its own. Outside them is a folder with a file, a folder and a named pipe.
+	private async Task<TempDirectory> RunInBothPlacesAsync()
+	{
+		await RecordableRunAsync(ListHead + FastProjects);
+		EarlierResults(Path.Combine(Worktree, "TestResults"), 0);
+		_freshRun = fresh =>
+		{
+			CommandResult run = FreshResults(fresh, fresh, reports: true);
+			string deep = Path.Combine(fresh, "TestResults", "attachments", "deep");
+			File.WriteAllText(Path.Combine(Directory.CreateDirectory(deep).FullName, "file"), "deep");
+			return run;
+		};
+		_worktreeRun = WorktreeResults;
+		TempDirectory outside = new();
+		await WriteAsync(Path.Combine(outside.Path, "victim.txt"), "kept");
+		await WriteAsync(Path.Combine(outside.Path, "folder", "kept.txt"), "kept");
+		await PipeAsync(Path.Combine(outside.Path, "pipe"));
+		return outside;
+	}
+
+	// Puts something at a name the Gate is about to make.
+	private static void Plant(string what, string name, string outside)
+	{
+		switch (what)
+		{
+			case "a link to a file":
+				File.CreateSymbolicLink(name, Path.Combine(outside, "victim.txt"));
+				break;
+			case "a link to a name that isn't there":
+				File.CreateSymbolicLink(name, Path.Combine(outside, "missing"));
+				break;
+			case "a link to a named pipe":
+				File.CreateSymbolicLink(name, Path.Combine(outside, "pipe"));
+				break;
+			case "a link to a folder":
+			case "swapped for a link to a folder":
+				Directory.CreateSymbolicLink(name, Path.Combine(outside, "folder"));
+				break;
+			case "a plain file":
+				File.WriteAllText(name, "planted");
+				break;
+			case "a real folder":
+				Directory.CreateDirectory(name);
+				File.WriteAllText(Path.Combine(name, "own.txt"), "planted");
+				break;
+			case "an empty folder":
+				Directory.CreateDirectory(name);
+				break;
+			default:
+				throw new ArgumentOutOfRangeException(nameof(what), what, "No such row.");
+		}
+	}
+
+	// What stands at a name, with where a link leads and everything in a real folder; empty when nothing does.
+	private static string[] Standing(string name)
+	{
+		FileInfo entry = new(name);
+		if (entry.LinkTarget is string target)
+		{
+			return [$"a link to {target}"];
+		}
+
+		return Directory.Exists(name) ? ["a folder", .. Everything(name)]
+			: entry.Exists ? [$"a file: {File.ReadAllText(name)}"]
+			: [];
+	}
+
+	// Each entry in a folder and below it: its path, and a file's size, time and text. A pipe says it's empty, so it
+	// isn't read.
+	private static string[] Everything(string folder)
+	{
+		return [.. new DirectoryInfo(folder)
+			.EnumerateFileSystemInfos("*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = 0 })
+			.Select(entry => entry is FileInfo { LinkTarget: null } file
+				? $"{file.FullName} {file.Length} {file.LastWriteTimeUtc:O} "
+					+ (file.Length > 0 ? File.ReadAllText(file.FullName) : string.Empty)
+				: entry.FullName)
+			.Order(StringComparer.Ordinal)];
+	}
+
+	// The entries of the job's worktree and of the folder it's in.
+	private string[] EntriesByTheWorktree()
+	{
+		return [.. new[] { Path.GetDirectoryName(Worktree)!, Worktree }
+			.SelectMany(Directory.EnumerateFileSystemEntries).Order(StringComparer.Ordinal)];
+	}
+
+	// The fresh run gave nothing to judge: the job passes on the run in its worktree, and nothing is recorded.
+	private async Task JudgedInTheWorktreeAsync(Outcome<GateRun> outcome)
+	{
+		outcome.Value.Should().BeEquivalentTo(
+			new { Passed = true, Pushed = true, Held = false, ErrorCode = (string?)null, Tests = 13 }, outcome.Message);
+		(await GateLogAsync()).Should().Be(WorktreeLog);
+		(await ReadRecordAsync()).Should().Be(EarlierRecord);
+		string fresh = AddedWorktrees().Should().ContainSingle().Subject;
+		_checkCalls.Should().Equal($"--list --in {fresh}", $"--merge --in {fresh}", $"--merge --in {Worktree}");
+		FilesIn(Path.Combine(Worktree, "TestResults")).Should().Equal("coverage/Cobertura.xml", "own.txt");
+	}
+
 	// A passing run in the job's worktree that clears the results there and leaves its own, as checks.sh does: its
 	// report has the changed file at 80%, the lowest that passes.
 	private CommandResult WorktreeResults()
@@ -7107,6 +7466,10 @@ public sealed class GateTests : IDisposable
 		if (Directory.Exists(results))
 		{
 			Directory.Delete(results, recursive: true);
+		}
+		else
+		{
+			File.Delete(results);
 		}
 
 		WriteReport(Worktree, Worktree, 1, 1, 1, 1, 0);
@@ -7730,7 +8093,10 @@ public sealed class GateTests : IDisposable
 			new FixedTime(FixedTime.Noon), origin ?? _origin, ownedFiles: ["factory/bin/"], protectedPatch: _patch,
 			scripts: _scripts, scratchFolder: _freshIn ?? _scratch.Path,
 			branchPush: new GitBranchPush(_git, Repository, [Repository], _pushes.Path),
-			testedTreeFolder: testedTreeFolder);
+			testedTreeFolder: testedTreeFolder)
+		{
+			AtResultsStep = (step, path) => _atResultsStep(step, path),
+		};
 	}
 
 	// gate.cs <issue> --merge, with --push --head <head> when it pushes.
@@ -7751,6 +8117,9 @@ public sealed class GateTests : IDisposable
 	private Func<string, CommandResult> _list = _ => new CommandResult(0, ListHead + FastProjects, string.Empty);
 	private Func<string, CommandResult> _freshRun = FreshRun;
 	private Func<CommandResult> _worktreeRun = () => new CommandResult(0, WorktreeLog, string.Empty);
+
+	// What a test does while the Gate brings a fresh checkout's results over, given the path the step is about.
+	private Action<Gate.ResultsStep, string> _atResultsStep = (_, _) => { };
 
 	// The scratch folder of a recording run, when it isn't the tests' own.
 	private string? _freshIn;

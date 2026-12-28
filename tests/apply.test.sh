@@ -1109,6 +1109,24 @@ if [ -x "$work/at-cleared" ] && [ "\$(pwd -P)" = "$(readlink -f "$rerun_dir")/Te
 fi
 exit "\$code"
 FAKE
+# Once the list of a pass's files goes to its new file in TestResults/, runs $work/at-listed with the suffix that file
+# shares with the pass's other two records, once, before that list is written, and notes that it did. Any other sort is
+# the real one.
+cat >"$work/dotnet-bin/sort" <<FAKE
+#!/usr/bin/env bash
+[[ -x "$work/at-listed" && "\$*" == *"-k 3"* ]] || exec "$(command -v sort)" "\$@"
+"$(command -v mv)" "$work/at-listed" "$work/listed-now"
+"$(command -v sort)" "\$@" >"$work/sorted" || exit
+for ((tries = 0; tries < 100; tries++)); do
+	list="\$(echo "$own/checks-files."*)"
+	if [[ -e "\$list" ]]; then
+		"$work/listed-now" "\${list##*/checks-files.}" && printf '%s\n' "\${list##*/checks-files.}" >"$work/planted-in"
+		break
+	fi
+	sleep 0.1
+done
+cat "$work/sorted"
+FAKE
 # Right before the first of these that runs from inside TestResults/ does its work, runs $work/at-inside, once.
 for tool in rm mv; do
 	cat >"$work/dotnet-bin/$tool" <<FAKE
@@ -1161,8 +1179,8 @@ happens() {
 }
 new_row() {
 	local name
-	rm -rf "$own" "$moved" "$outside" "$row_tmp" "$row_home" "$work/"{at-*,{inside,below,cleared}-now,to-arm,swapped} \
-		"$work/"{below,planted-in,leave,odd} "$work/"{wait,wait-early,waiting,tests-pass,two-projects,folders,held,build.log,seen}
+	rm -rf "$own" "$moved" "$outside" "$row_tmp" "$row_home" "$work/"{at-*,{inside,below,cleared,listed}-now,to-arm,swapped} \
+		"$work/"{below,planted-in,leave,left,odd,sorted} "$work/"{wait,wait-early,waiting,tests-pass,two-projects,folders,held,build.log,seen}
 	mkdir -p "$outside/rerun" "$outside/coverage" "$outside/attachments" "$row_tmp" "$row_home"
 	for name in "${result_names[@]}" victim; do echo "kept: $name" >"$outside/$name"; done
 	find "$outside" -exec touch -d @1000000000 {} +
@@ -1538,15 +1556,19 @@ for row in "a link to a plain file" "a link to a name that isn't there" "a link 
 	stopped
 done
 
+# leaves COMMAND: what a first test run leaves besides its own files, with its results folder as $1.
+leaves() {
+	printf '#!/bin/sh\nset -e\n%s\n' "$1" >"$work/leave"
+	chmod +x "$work/leave"
+}
+# shellcheck disable=SC2016 # the script's own $1
+one_of_each='ln -s some/target "$1/left-link" && mkfifo "$1/left-pipe" && : >"$1/left-empty"'
+
 for row in "a link to a folder where a link goes" "a link to a folder where a named pipe goes" \
 	"a link to a plain file where an empty file goes"; do
 	name="makes no link, pipe or empty file at a name planted in the new folder: $row"
 	new_planted_row
-	cat >"$work/leave" <<'FAKE'
-#!/bin/sh
-ln -s some/target "$1/left-link" && mkfifo "$1/left-pipe" && : >"$1/left-empty"
-FAKE
-	chmod +x "$work/leave"
+	leaves "$one_of_each"
 	case "$row" in
 	*"a link goes") taken=left-link ;;
 	*"pipe goes") taken=left-pipe ;;
@@ -1559,6 +1581,126 @@ FAKE
 	contains "$name (names it)" "$taken" "$errors"
 	stopped
 done
+
+# The copy made as the run exits, after the pass was recorded: each row's plant fails before one is.
+for row in "a link to a folder at coverage" "a link to a plain file at coverage/Summary.txt" \
+	"a link to a folder where a link goes" "a link to a folder where a named pipe goes"; do
+	name="ends the copy made as the run exits at a planted name: $row"
+	new_planted_row
+	leaves "$one_of_each"
+	below=""
+	case "$row" in
+	*Summary.txt) below=coverage taken=Summary.txt ;;
+	*coverage) taken=coverage ;;
+	*"a link goes") taken=left-link ;;
+	*) taken=left-pipe ;;
+	esac
+	echo "$below" >"$work/below"
+	plants "[ -f '$own/checks-passed' ] && $(kind_at "$row" "\$1/$taken")"
+	happens arm-below summary
+	row_checks
+	equals "$name (what was planted stays as it was)" "$(planted_as "$row")" "$(planted_state "$(planted_in)/$taken")"
+	nothing_outside
+	equals "$name (the exit code)" 0 "$code"
+	equals "$name (checks-passed)" "full $(git -C "$rerun_dir" rev-parse HEAD)" "$(own_text checks-passed)"
+	contains "$name (names it)" "/$taken" "$errors"
+	contains "$name (warns)" "couldn't bring the results into" "$errors"
+	equals "$name (no Summary: line)" "" "$(grep '^Summary:' <<<"$out$errors" || true)"
+	check "$name (coverage is a real folder)" test -d "$own/coverage" -a ! -L "$own/coverage"
+	equals "$name (coverage/Summary.txt)" "fake text summary" "$(own_text coverage/Summary.txt)"
+	equals "$name (the link)" "l some/target" "$(planted_state "$own/left-link")"
+	check "$name (the named pipe)" test -p "$own/left-pipe" -a ! -L "$own/left-pipe"
+done
+
+for row in "one at the top that can't be listed" "one in attachments that can't be searched"; do
+	name="ends the copy at a folder its user can't read: $row"
+	# Root may read any folder.
+	((EUID != 0)) || continue
+	new_planted_row
+	case "$row" in
+	*top*) locked=locked mode=300 ;;
+	*) locked=attachments/locked mode=600 ;;
+	esac
+	leaves "mkdir \"\$1/$locked\" && echo text >\"\$1/$locked/file\" && chmod $mode \"\$1/$locked\" && touch '$work/left'"
+	row_checks
+	# The run can't remove its own folder with that one in it, so its mode comes back wherever it stands.
+	find "$row_home" "$own" -type d -name locked -prune -exec chmod 700 {} +
+	check "$name (it was left)" test -e "$work/left"
+	contains "$name (names it)" "/results/$locked can't be read" "$errors"
+	stopped
+done
+
+for row in "a socket" "a character device"; do
+	name="leaves a socket or a device out of the results: $row"
+	new_row
+	touch "$work/tests-pass"
+	# shellcheck disable=SC2016 # the scripts' own $1
+	case "$row" in
+	*socket)
+		odd=attachments/a-socket
+		# A socket's path is short, so it's bound at a name in the folder itself.
+		leaves 'cd "$1/attachments" && python3 -c '"'"'import socket; socket.socket(socket.AF_UNIX).bind("a-socket")'"'"
+		echo "[ -S \"\$1/$odd\" ] && echo after >\"\$1/attachments/b-file\" && touch '$work/left'" >>"$work/leave"
+		;;
+	*)
+		odd=a-device
+		# Only root makes one, and not in every container.
+		mknod "$work/probe" c 1 3 2>/dev/null || continue
+		rm "$work/probe"
+		leaves "mknod \"\$1/$odd\" c 1 3 && echo after >\"\$1/b-file\" && touch '$work/left'"
+		;;
+	esac
+	row_checks
+	check "$name (it was left)" test -e "$work/left"
+	equals "$name (the exit code)" 0 "$code"
+	equals "$name (checks-passed)" "full $(git -C "$rerun_dir" rev-parse HEAD)" "$(own_text checks-passed)"
+	equals "$name (warns, naming it)" 2 "$(grep -c "/results/$odd .*it's left out" <<<"$errors" || true)"
+	contains "$name (the Summary: line)" $'\n'"Summary: " "$out"
+	equals "$name (nothing at its name)" gone "$(planted_state "$own/$odd")"
+	equals "$name (what comes after it)" after "$(own_text "$(dirname "$odd")/b-file")"
+done
+
+for record in checks-ignored checks-passed; do
+	for row in "a link to a named pipe" "a link to /dev/null" "a link to a plain file"; do
+		name="opens nothing planted where a pass's records go: $row at $record"
+		new_planted_row
+		plants "$(kind_at "$row" "$own/$record.\$1")" listed
+		row_checks
+		planted="$record.$(planted_in)"
+		equals "$name (what was planted stays as it was)" "$(planted_as "$row")" "$(planted_state "$own/$planted")"
+		contains "$name (names it)" "$planted" "$errors"
+		stopped
+		for file in checks-ignored checks-files; do
+			check "$name (nothing at $file)" test ! -e "$own/$file" -a ! -L "$own/$file"
+		done
+	done
+done
+
+# The build writes 3,000 ignored files, each with a path of 100 characters, so each list takes several reads of a pipe.
+name="writes a pass's long records whole"
+new_row
+touch "$work/tests-pass"
+excludes="$rerun_dir/.git/info/exclude"
+mkdir -p "$(dirname "$excludes")" && touch "$excludes" && cp "$excludes" "$work/excludes"
+echo /many/ >>"$excludes"
+printf 'many/%095d\n' {1..3000} >"$work/many"
+cat >"$work/to-arm" <<FAKE
+#!/usr/bin/env bash
+mkdir "$rerun_dir/many"
+while IFS= read -r path; do echo x >"$rerun_dir/\$path"; done <"$work/many"
+FAKE
+chmod +x "$work/to-arm" && happens to-arm build
+row_checks
+equals "$name (the exit code)" 0 "$code"
+for record in checks-ignored checks-files; do
+	check "$name ($record is long)" test "$(stat -c %s "$own/$record")" -gt 262144
+	equals "$name ($record ends in a NUL)" 00 "$(tail -c 1 "$own/$record" | od -An -tx1 | tr -d ' ')"
+	# An entry of checks-files has a time and a size before its path.
+	check "$name ($record)" cmp "$work/many" <(tr '\0' '\n' <"$own/$record" | sed -E 's/^[0-9.]+ [0-9]+ //' |
+		grep '^many/.' | LC_ALL=C sort)
+done
+rm -rf "$rerun_dir/many"
+cp "$work/excludes" "$excludes"
 
 # The two short runs, where the order of the copy and the record shows only when the copy fails.
 for row in "--docs" "no .slnx"; do
@@ -3288,6 +3430,18 @@ text="$(evened <"$source_dir/factory/CLAUDE.md")"
 check "$name" grep -qF -- "its TestResults replace the worktree's, copied but for checks-passed, checks-ignored and\
  checks-files, with the coverage report's file names changed to the worktree's" <<<"$text"
 check "$name (and no longer the old sentence)" lacks "copied but for checks-passed and checks-ignored"
+name="factory/CLAUDE.md says how the Gate brings the results over"
+check "$name" grep -qF -- "The report's names are changed before the copy starts. The copy goes into a new folder under a\
+ name no one can guess, where each folder is checked not to be a link and each file is made only where nothing stands at\
+ its name, and the finished folder is then moved into place as TestResults, so nothing planted in the worktree is opened\
+ or entered." <<<"$text"
+name="factory/checks.sh no longer says noclobber follows no link"
+text="$(evened <"$source_dir/factory/checks.sh")"
+check "$name" lacks "With noclobber the shell makes the file itself or fails, so it follows no link."
+# The comment right above write_new: every line since the last one that is no comment.
+text="$(awk '/^write_new\(\)/ { print above; exit } /^#/ { above = above $0 "\n"; next } { above = "" }' \
+	"$source_dir/factory/checks.sh" | evened)"
+contains "$name (and says how a record is made)" "made only where nothing stands at its name" "$text"
 copied_how="Each folder of that copy, a nested one too, is checked once it's entered, and each file in it, and .started,\
  is made only where nothing stands at its name, so nothing planted there is opened or written through."
 for file in factory/checks.sh factory/CLAUDE.md; do
