@@ -37,8 +37,10 @@ namespace Workshop.Tests.Unit.Ci;
 // build.<script> how a script's does: fail, or hang-until-told, which makes a folder in its TMPDIR once it's told, as
 // a real build that outlives its run does. That one also starts a child, which writes the file child-started, goes on
 // after the build ends, waits up to 30 seconds for the builds' folder to go and then makes a folder in it again. TERM
-// ends the child, but not with hang-until-told-child-ignores-term. Build number n writes the arguments it got after
-// build to the file arguments-<n>, a NUL after each.
+// ends the child, but not with hang-until-told-child-ignores-term. Two more start no child: hang-alone writes its
+// process ID to the file build-process and the file hanging, and then is one sleep of 287 seconds, which
+// hang-alone-ignores-term has ignore TERM. Build number n writes the arguments it got after build to the file
+// arguments-<n>, a NUL after each.
 //
 // Each fake command writes its name and its TMPDIR to the file commands, and the summary's run its results folder to
 // the file results. Each test run writes whether the builds' folder is there or gone to the file builds-folder. The
@@ -97,6 +99,12 @@ public sealed class ChecksSlowTierTests : IDisposable
 				until [[ -f "$fake/child-started" ]]; do sleep 0.1; done
 				wait_until_told
 				mkdir -p "$TMPDIR/late"
+				;;
+			hang-alone*)
+				[[ "$behaviour" != *-ignores-term ]] || trap '' TERM
+				echo "$$" >"$fake/build-process"
+				: >"$fake/hanging"
+				exec sleep 287
 				;;
 			fail) exit 1 ;;
 			esac
@@ -455,21 +463,31 @@ public sealed class ChecksSlowTierTests : IDisposable
 	[InlineData("build", "hang-until-told", "pass", 1, null)]
 	[InlineData("build.first.cs", "hang-until-told", "pass", 2, null)]
 	[InlineData("build", "hang-until-told-child-ignores-term", "pass", 1, null)]
+	[InlineData("rm", "interrupts-the-removal", "pass", 3, null)]
 	public async Task Checks_HoweverTheBuildsEnd_LeavesNothingInTheTemporaryFolder(
 		string build, string behaviour, string tests, int builds, int? expected)
 	{
-		// Arrange: with no exit code expected, the run is interrupted. env undoes a signal the tests were started
-		// ignoring, which bash couldn't handle.
+		// Arrange: with no exit code expected, the run is interrupted, by the test during a build or by the rm that is to
+		// remove the builds' folder. env undoes a signal the tests were started ignoring, which bash couldn't handle.
+		bool duringRemoval = build == "rm";
 		await SetUpAsync(null, Fast);
 		await ScriptsAsync();
-		await BehaveAsync(build, behaviour);
+		if (duringRemoval)
+		{
+			await RemovalInterruptsAsync();
+		}
+		else
+		{
+			await BehaveAsync(build, behaviour);
+		}
+
 		await BehaveAsync("Domain.Tests.Unit", tests);
 		await BehaveAsync("Domain.Tests.Unit.rerun", tests);
 
 		// Act
 		using Process checks = Start(
 			"env", ["--default-signal=TERM", "bash", Path.Combine(Copy, "factory", "checks.sh"), "--in", Tree]);
-		if (expected is null)
+		if (expected is null && !duringRemoval)
 		{
 			await UntilAsync(() => File.Exists(Path.Combine(FakeBin, "hanging")));
 			(int signalled, string signalOutput, string signalErrors) =
@@ -484,7 +502,9 @@ public sealed class ChecksSlowTierTests : IDisposable
 		if (expected is null)
 		{
 			exitCode.Should().NotBe(0, output + errors);
-			File.Exists(Path.Combine(FakeBin, "child-started")).Should().BeTrue("the build has a child of its own");
+			string note = duringRemoval ? "removal-interrupted" : "child-started";
+			File.Exists(Path.Combine(FakeBin, note)).Should().BeTrue(note);
+			File.Exists(Path.Combine(FakeBin, "calls")).Should().BeFalse("the run ends before its tests");
 		}
 		else
 		{
@@ -552,7 +572,7 @@ public sealed class ChecksSlowTierTests : IDisposable
 	{
 		// Arrange: without setsid, only a run with no tests to start gets as far as its builds.
 		await SetUpAsync(null, setsid ? Fast : Slow);
-		await ScriptsAsync("third one.cs");
+		await ScriptsAsync("third one.cs", @"fourth\two.cs");
 
 		// Act
 		(int exitCode, string output, string errors) = setsid
@@ -564,9 +584,10 @@ public sealed class ChecksSlowTierTests : IDisposable
 		(await ArgumentsAsync(1)).Should().Equal(
 			"Tree.slnx", "-c", "Release", "--no-restore", "-warnaserror", "-p:UseSharedCompilation=false");
 		(await ArgumentsAsync(2)).Should().Equal("factory/bin/first.cs", "-c", "Release");
-		(await ArgumentsAsync(3)).Should().Equal("factory/bin/second.cs", "-c", "Release");
-		(await ArgumentsAsync(4)).Should().Equal("factory/bin/third one.cs", "-c", "Release");
-		(await BuildsAsync()).Should().HaveCount(4);
+		(await ArgumentsAsync(3)).Should().Equal(@"factory/bin/fourth\two.cs", "-c", "Release");
+		(await ArgumentsAsync(4)).Should().Equal("factory/bin/second.cs", "-c", "Release");
+		(await ArgumentsAsync(5)).Should().Equal("factory/bin/third one.cs", "-c", "Release");
+		(await BuildsAsync()).Should().HaveCount(5);
 	}
 
 	[Theory]
@@ -663,8 +684,10 @@ public sealed class ChecksSlowTierTests : IDisposable
 			}
 
 			string folder = (await BuildsAsync()).Should().ContainSingle().Which.Folder;
-			errors.Split('\n').Where(line => line.Contains("warning", StringComparison.Ordinal)).Should().Equal(
-				$"checks.sh: warning: couldn't remove {folder}, the builds' temporary folder; the checks' result stands");
+			string warning =
+				$"checks.sh: warning: couldn't remove {folder}, the builds' temporary folder; the checks' result stands";
+			errors.Split('\n').Where(line => line.Contains("warning", StringComparison.Ordinal)).Should().Equal(warning);
+			output.Should().NotContain(warning);
 			(output + errors).Should().NotContain(Path.Combine(folder, "locked"));
 			Directory.GetDirectories(Temporary, "workshop-run.*").Should().Equal(folder);
 			Directory.GetDirectories(Path.Combine(Home, ".cache"), "workshop-run.*").Should().BeEmpty();
@@ -993,6 +1016,34 @@ public sealed class ChecksSlowTierTests : IDisposable
 		calls.Should().Equal($"test {name}", $"test {name}.rerun");
 	}
 
+	// The same three ways, where a build fails and everything after it would pass.
+	[Theory]
+	[InlineData(null)]
+	[InlineData("SHELLOPTS=monitor")]
+	[InlineData("BASH_ENV=turns-on-job-control")]
+	public async Task Checks_CallerTurnedJobControlOn_FailsWithTheBuild(string? setting)
+	{
+		// Arrange
+		await SetUpAsync(null, Fast);
+		await ScriptsAsync();
+		await BehaveAsync("build", "fail");
+		await File.WriteAllTextAsync(
+			Path.Combine(Tree, "turns-on-job-control"), "set -m\n", TestContext.Current.CancellationToken);
+		string checks = Path.Combine(Copy, "factory", "checks.sh");
+
+		// Act: without a terminal, bash turns -m off again, so script gives it one.
+		(int exitCode, string output, string errors) = setting is null
+			? await RunAsync(Tree, "script", ["-qec", $"bash -m '{checks}' --in '{Tree}'", "/dev/null"])
+			: await RunAsync(Tree, "env", [setting, "bash", checks, "--in", Tree]);
+
+		// Assert
+		exitCode.Should().NotBe(0, output + errors);
+		(await BuildsAsync()).Select(build => build.Target).Should().Equal("Tree.slnx");
+		File.Exists(Path.Combine(FakeBin, "calls")).Should().BeFalse();
+		File.Exists(Path.Combine(Tree, "TestResults", "checks-passed")).Should().BeFalse();
+		Directory.EnumerateFileSystemEntries(Temporary).Should().BeEmpty();
+	}
+
 	[Fact]
 	public async Task Checks_NoSetsid_FailsNamingItBeforeTheBuild()
 	{
@@ -1046,6 +1097,42 @@ public sealed class ChecksSlowTierTests : IDisposable
 		File.Exists(Path.Combine(Tree, "TestResults", "checks-passed")).Should().BeFalse();
 		(output + errors).Should().NotContain("missing tool");
 		Directory.EnumerateFileSystemEntries(Temporary).Should().BeEmpty();
+	}
+
+	[Theory]
+	[InlineData("hang-alone")]
+	[InlineData("hang-alone-ignores-term")]
+	public async Task Checks_NoSetsidAndInterruptedDuringABuild_StopsTheBuild(string hang)
+	{
+		// Arrange: a slow project, which a run without --merge skips. env undoes a signal the tests were started
+		// ignoring, which bash couldn't handle.
+		await SetUpAsync(null, Slow);
+		await BehaveAsync("build", hang);
+		using Process checks = Start("env", ["--default-signal=TERM", .. WithoutSetsid()]);
+		try
+		{
+			await UntilAsync(() => File.Exists(Path.Combine(FakeBin, "hanging")));
+
+			// Act
+			(int signalled, string signalOutput, string signalErrors) =
+				await RunAsync(Tree, "kill", ["-TERM", checks.Id.ToString(CultureInfo.InvariantCulture)]);
+			(int exitCode, string output, string errors) = await FinishAsync(checks, "checks.sh");
+
+			// Assert
+			signalled.Should().Be(0, signalOutput + signalErrors);
+			(await BuildStillHangsAsync()).Should().BeFalse("the run stops its build before it ends");
+			exitCode.Should().NotBe(0, output + errors);
+			(await BuildsAsync()).Select(build => build.Target).Should().Equal("Tree.slnx");
+			(output + errors).Should().NotContain("missing tool");
+			Directory.EnumerateFileSystemEntries(Temporary).Should().BeEmpty();
+		}
+		finally
+		{
+			if (await BuildStillHangsAsync())
+			{
+				await RunAsync(Tree, "kill", ["-KILL", await BuildProcessAsync()]);
+			}
+		}
 	}
 
 	[Fact]
@@ -1195,7 +1282,13 @@ public sealed class ChecksSlowTierTests : IDisposable
 
 	// The checks without --merge, on a PATH with every program of this computer's but setsid, and with the environment
 	// variables given.
-	private async Task<(int ExitCode, string Output, string Errors)> ChecksWithoutSetsidAsync(params string[] variables)
+	private Task<(int ExitCode, string Output, string Errors)> ChecksWithoutSetsidAsync(params string[] variables)
+	{
+		return RunAsync(Tree, "env", WithoutSetsid(variables));
+	}
+
+	// What env is given to start those checks. It makes the PATH's folder, so a test asks for it once.
+	private string[] WithoutSetsid(params string[] variables)
 	{
 		string programs = Path.Combine(_scratch.Path, "programs");
 		Directory.CreateDirectory(programs);
@@ -1206,10 +1299,42 @@ public sealed class ChecksSlowTierTests : IDisposable
 			File.CreateSymbolicLink(Path.Combine(programs, Path.GetFileName(program)), program);
 		}
 
-		return await RunAsync(
-			Tree,
-			"env",
-			[$"PATH={FakeBin}:{programs}", .. variables, "bash", Path.Combine(Copy, "factory", "checks.sh"), "--in", Tree]);
+		return [$"PATH={FakeBin}:{programs}", .. variables, "bash", Path.Combine(Copy, "factory", "checks.sh"), "--in", Tree];
+	}
+
+	// The process ID of the fake build that hangs alone.
+	private async Task<string> BuildProcessAsync()
+	{
+		return (await File.ReadAllTextAsync(
+			Path.Combine(FakeBin, "build-process"), TestContext.Current.CancellationToken)).Trim();
+	}
+
+	// Whether that build is still there. Its number can be another process's once it ended, so its command counts too.
+	private async Task<bool> BuildStillHangsAsync()
+	{
+		return File.Exists(Path.Combine(FakeBin, "hanging"))
+			&& (await RunAsync(Tree, "ps", ["-o", "args=", "-p", await BuildProcessAsync()])).Output.Trim() == "sleep 287";
+	}
+
+	// An rm that, the first time it's to remove the builds' folder, sends TERM to checks.sh and removes nothing. Every
+	// other call goes to the real one.
+	private Task RemovalInterruptsAsync()
+	{
+		return ExecutableAsync(
+			"rm",
+			"""
+			#!/usr/bin/env bash
+			fake="$(dirname "$0")"
+			built_in="$(head -n 1 "$fake/builds" 2>/dev/null | cut -f 2)"
+			if [[ -n "$built_in" && "${*: -1}" == "$built_in" && ! -f "$fake/removal-interrupted" ]]; then
+				: >"$fake/removal-interrupted"
+				kill -TERM "$PPID"
+				exit 1
+			fi
+			PATH="${PATH#*:}"
+			exec rm "$@"
+
+			""");
 	}
 
 	// The copy of checks.sh with its config (none when null), the tree with its .slnx and projects, and the fakes.
