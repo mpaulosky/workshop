@@ -15,7 +15,7 @@ using Workshop.Jobs;
 
 namespace Workshop.Tests.Unit.Costs;
 
-public sealed class JobCostsTests : IDisposable
+public sealed class JobCostsTests : IAsyncDisposable
 {
 	private const string Config = """
 		{
@@ -58,8 +58,17 @@ public sealed class JobCostsTests : IDisposable
 
 	private string CostPath => Path.Combine(_root.Path, "factory", "jobs", "42", "cost.json");
 
-	public void Dispose()
+	// Holds what has a name that isn't UTF-8.
+	private string OddFolder => Path.Combine(_root.Path, "odd");
+
+	public async ValueTask DisposeAsync()
 	{
+		// .NET can't delete a file whose name isn't UTF-8.
+		if (Directory.Exists(OddFolder))
+		{
+			await new ProcessCommandRunner("rm").RunAsync(["-rf", OddFolder], CancellationToken.None);
+		}
+
 		_root.Dispose();
 		_projects.Dispose();
 	}
@@ -640,10 +649,23 @@ public sealed class JobCostsTests : IDisposable
 	[InlineData("link to a pipe of mode 0000", "transcript")]
 	[InlineData(BuilderOf42, "link to a pipe of mode 0000")]
 	[InlineData(BuilderOf42, "pipe", true)]
+	[InlineData("link to an oddly named pipe", "transcript")]
+	[InlineData(BuilderOf42, "link to an oddly named pipe")]
+	[InlineData("link to an oddly named pipe of mode 0444", "transcript")]
+	[InlineData(BuilderOf42, "link to an oddly named pipe of mode 0444")]
+	[InlineData("link to an oddly named pipe beside a file", "transcript")]
+	[InlineData(BuilderOf42, "link to an oddly named pipe beside a file")]
+	[InlineData("pipe", "transcript", false, true)]
+	[InlineData(BuilderOf42, "pipe", false, true)]
 	public async Task WriteAsync_NamedPipeInARecordsPlace_SkipsItAndMarksTheCostWithoutWaiting(
-		string? meta, string? transcript, bool metaElsewhere = false)
+		string? meta, string? transcript, bool metaElsewhere = false, bool inAnOddlyNamedFolder = false)
 	{
 		// Arrange
+		if (inAnOddlyNamedFolder)
+		{
+			await LinkOddlyNamedFolderAsync("session-1");
+		}
+
 		if (transcript == "relative link to a pipe in a linked folder")
 		{
 			LinkFolderWithARelativeTranscriptLink("session-1");
@@ -722,6 +744,8 @@ public sealed class JobCostsTests : IDisposable
 	[InlineData("empty transcript", 1, 0)]
 	[InlineData("link to an empty transcript", 1, 0)]
 	[InlineData("empty meta", 0, 0)]
+	[InlineData("links to an oddly named record", 1, 4)]
+	[InlineData("write-protected record in an oddly named folder", 1, 4)]
 	public async Task WriteAsync_PlainRecordEmptyOrWriteProtected_IsJudgedAsBefore(string record, int runs, int usd)
 	{
 		// Arrange
@@ -735,12 +759,24 @@ public sealed class JobCostsTests : IDisposable
 			"empty transcript" => (false, false, BuilderOf42, string.Empty),
 			"link to an empty transcript" => (true, false, BuilderOf42, string.Empty),
 			"empty meta" => (false, false, string.Empty, s_fourDollars),
+			"links to an oddly named record" => (false, false, BuilderOf42, s_fourDollars),
+			"write-protected record in an oddly named folder" => (false, true, BuilderOf42, s_fourDollars),
 			_ => throw new ArgumentOutOfRangeException(nameof(record), record, "No such row."),
 		};
+		if (record == "write-protected record in an oddly named folder")
+		{
+			await LinkOddlyNamedFolderAsync("session-1");
+		}
+
 		string folder = linked ? outside : Subagents("session-1");
 		foreach ((string name, string text) in new[] { ("agent-a1.meta.json", meta), ("agent-a1.jsonl", transcript) })
 		{
 			string path = Path.Combine(folder, name);
+			if (record == "links to an oddly named record")
+			{
+				await LinkToAnOddNameAsync(path, "touch");
+			}
+
 			await File.WriteAllTextAsync(path, text, TestContext.Current.CancellationToken);
 			if (writeProtected && !OperatingSystem.IsWindows())
 			{
@@ -787,6 +823,50 @@ public sealed class JobCostsTests : IDisposable
 		written.ErrorCode.Should().Be("Cost.Unreadable");
 		written.Message.Should().StartWith($"{link}: ");
 		File.Exists(CostPath).Should().BeFalse();
+	}
+
+	// A link that leads to itself, or into a folder its user may not search, isn't one that leads to nothing.
+	[Theory]
+	[InlineData("agent-a1.meta.json", true)]
+	[InlineData("agent-a1.jsonl", true)]
+	[InlineData("agent-a1.meta.json", false)]
+	[InlineData("agent-a1.jsonl", false)]
+	public async Task WriteAsync_RecordLinkThatCantBeFollowed_FailsWithCostUnreadableAndWritesNothing(
+		string name, bool leadsToItself)
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no Unix file modes.");
+		Record("session-1", "a1", BuilderOf42);
+		string link = Path.Combine(Subagents("session-1"), name);
+		string closed = Path.Combine(_root.Path, "closed");
+		Directory.CreateDirectory(closed);
+		File.Move(link, Path.Combine(closed, name));
+		File.CreateSymbolicLink(link, leadsToItself ? link : Path.Combine(closed, name));
+		if (!OperatingSystem.IsWindows())
+		{
+			File.SetUnixFileMode(closed, UnixFileMode.None);
+		}
+
+		try
+		{
+			Assert.SkipWhen(
+				!leadsToItself && CanRead(link), "Unix file modes close the folder, unless the user reads any file.");
+
+			// Act
+			Outcome<JobCost> written = await WriteWithinPipeWaitAsync(42);
+
+			// Assert
+			written.ErrorCode.Should().Be("Cost.Unreadable");
+			written.Message.Should().Contain(link);
+			File.Exists(CostPath).Should().BeFalse();
+		}
+		finally
+		{
+			if (!OperatingSystem.IsWindows())
+			{
+				File.SetUnixFileMode(closed, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+			}
+		}
 	}
 
 	[Fact]
@@ -863,10 +943,42 @@ public sealed class JobCostsTests : IDisposable
 				File.CreateSymbolicLink(between, target);
 				File.CreateSymbolicLink(path, between);
 				break;
+			case "link to an oddly named pipe" or "link to an oddly named pipe of mode 0444":
+				await LinkToAnOddNameAsync(path, "mkfifo", "-m", ModeIn(what));
+				break;
+			case "link to an oddly named pipe beside a file":
+				await LinkToAnOddNameAsync(path, "mkfifo");
+				// The link's target as .NET reads it, which is another file.
+				await File.WriteAllTextAsync(
+					new FileInfo(path).LinkTarget!, s_fourDollars, TestContext.Current.CancellationToken);
+				break;
 			default:
 				Place(session, name, what);
 				break;
 		}
+	}
+
+	// Makes something with this command, under a name that isn't UTF-8, and links to it from this path. .NET reads the
+	// byte 0xFF in that name as U+FFFD, so it can neither make nor find it, and a shell does.
+	private async Task LinkToAnOddNameAsync(string path, params string[] command)
+	{
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows holds no name that isn't Unicode.");
+		Directory.CreateDirectory(OddFolder);
+		CommandResult made = await new ProcessCommandRunner("sh").RunAsync(
+			[
+				"-c",
+				"odd=\"$0/$(printf '\\377')${1##*/}\"; ln -s \"$odd\" \"$1\"; shift; \"$@\" \"$odd\"",
+				OddFolder, path, .. command,
+			],
+			TestContext.Current.CancellationToken);
+		Assert.SkipUnless(made.ExitCode == 0, "This file system refuses a name that isn't UTF-8.");
+	}
+
+	private async Task LinkOddlyNamedFolderAsync(string session)
+	{
+		string linking = Path.Combine(_projects.Path, session);
+		Directory.CreateDirectory(linking);
+		await LinkToAnOddNameAsync(Path.Combine(linking, "subagents"), "mkdir");
 	}
 
 	private static string ModeIn(string what)
