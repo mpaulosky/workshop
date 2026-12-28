@@ -790,7 +790,7 @@ public sealed class GitBranchChangesTests
 		string main = (await RealGit(git, root, "rev-parse", "HEAD")).Trim();
 		await RealGit(git, root, "checkout", "-b", "branch");
 		await CommitFileAsync(git, root, "branch.cs", line);
-		(await RealGit(git, root, "diff", "-U0", main, "HEAD")).Split('\n')
+		(await PlainDiffLinesAsync(git, root, main))
 			.Should().Contain("Binary files /dev/null and b/branch.cs differ", "the attribute is in force")
 			.And.NotContain(printed => printed.StartsWith('+'), "plain git prints no added line");
 		GitBranchChanges sut = new(git);
@@ -820,7 +820,7 @@ public sealed class GitBranchChangesTests
 		Directory.CreateDirectory(Path.Combine(root, "b"));
 		await CommitFileAsync(git, root, "b/branch.cs", "branch");
 		await RealGit(git, root, "config", setting, value);
-		(await RealGit(git, root, "diff", "-U0", main, "HEAD")).Split('\n')
+		(await PlainDiffLinesAsync(git, root, main))
 			.Should().Contain(plainHeader, "the setting is in force");
 		GitBranchChanges sut = new(git);
 
@@ -846,7 +846,7 @@ public sealed class GitBranchChangesTests
 		await CommitFileAsync(git, root, "a.cs", "one\nTWO\nthree\nFOUR\nfive");
 		await CommitFileAsync(git, root, "b.cs", "second");
 		await RealGit(git, root, "config", "diff.interHunkContext", "5");
-		(await RealGit(git, root, "diff", "-U0", main, "HEAD")).Split('\n')
+		(await PlainDiffLinesAsync(git, root, main))
 			.Should().Contain(" three", "the setting is in force");
 		GitBranchChanges sut = new(git);
 
@@ -1395,6 +1395,21 @@ public sealed class GitBranchChangesTests
 		await RealGit(git, root, "add", file);
 		await RealGit(git, root, "commit", "-m", message);
 		return (await RealGit(git, root, "rev-parse", "HEAD")).Trim();
+	}
+
+	// The lines a plain git diff prints of the branch, with the repository's own config and attributes but without a
+	// person's config, whose diff.noprefix or color.ui, say, would change them.
+	private static async Task<string[]> PlainDiffLinesAsync(ProcessCommandRunner git, string root, string main)
+	{
+		Dictionary<string, string> withoutAPersonsConfig = new(StringComparer.Ordinal)
+		{
+			["GIT_CONFIG_GLOBAL"] = "/dev/null",
+			["GIT_CONFIG_NOSYSTEM"] = "1",
+		};
+		CommandResult result = await git.RunAsync(
+			["-C", root, "diff", "-U0", main, "HEAD"], withoutAPersonsConfig, TestContext.Current.CancellationToken);
+		result.ExitCode.Should().Be(0, result.Error);
+		return result.Output.Split('\n');
 	}
 
 	private static async Task<string> RealGit(ICommandRunner git, string folder, params string[] args)
