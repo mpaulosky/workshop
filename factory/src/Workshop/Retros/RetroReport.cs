@@ -292,7 +292,8 @@ public static partial class RetroReport
 			.Where(file => entry.Approval.FollowUps.Any(followUp => Holds(followUp, file)
 				|| (unshared.Contains(FileName(file)) && Holds(followUp, FileName(file)))))
 			.Select(file => (file, entry.Issue)));
-		WriteCounts(report, named.GroupBy(entry => entry.File, entry => entry.Issue, StringComparer.Ordinal), WorktreeGit.Shown);
+		WriteCounts(
+			report, named.GroupBy(entry => entry.File, entry => entry.Issue, StringComparer.Ordinal), WorktreeGit.Shown);
 	}
 
 	// Each job whose last approval approves, with that approval.
