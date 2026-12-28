@@ -1109,10 +1109,10 @@ again before the next gate or baseline.
    `job.cs move <n> escalated --note "gate failed again: Gate.ProtectedPath"` and stop.
    Where `gate.jobsMayAddFiles` is `true`, `Gate.ProtectedPath` names only a file that still needs the issue to name it
    (`.claude/settings.json`, `.claude/settings.local.json`, `.claude/hooks/**`, `factory/workshop.json` and the paths
-   `gate.issueMustName` lists), a file the Workshop owns, each also in another letter case, under a look-alike name or
-   as an entry in the place of a folder above it, a file of a job whose author's write access GitHub didn't confirm, any
-   the issue doesn't name while the main checkout's `factory/config.json` isn't the one
-   GitHub's `main` holds, or any at all while its `factory/workshop.json` isn't.
+   `gate.issueMustName` lists), a file the Workshop owns, a protected file of a job whose author's write access GitHub
+   didn't confirm, any the issue doesn't name while the main checkout's `factory/config.json` isn't the one GitHub's
+   `main` holds, or any at all while its `factory/workshop.json` isn't. Each of these counts also in another letter
+   case, under a look-alike name or as an entry in the place of a folder above it.
 4. `PASS` then `PUSHED`: open the pull request with one command, run outside the sandbox. `<title>` is
    `<type>(<scope>): <Summary>` and `<body>` the body's text, each from your conversation and each in single quotes
    with every `'` in it written `'\''`, since both carry the issue's words:

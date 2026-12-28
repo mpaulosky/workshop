@@ -66,7 +66,13 @@ public static class ProtectedPaths
 			.. patterns.Select(ComparedName).SelectMany(pattern => FoldersAbove(pattern).Append(pattern))
 				.Distinct(StringComparer.Ordinal).Select(pattern => ToRegex(pattern, RegexOptions.IgnoreCase)),
 		];
-		return [.. paths.Where(path => StandsFor(matchers, ComparedName(path)))];
+		// A compatibility form can put a slash into a name, so the exact match is asked too.
+		Regex[] exact = [.. patterns.Select(pattern => ToRegex(pattern))];
+		return
+		[
+			.. paths.Where(path =>
+				exact.Any(matcher => matcher.IsMatch(path)) || StandsFor(matchers, ComparedName(path))),
+		];
 	}
 
 	private static bool StandsFor(Regex[] matchers, string name)

@@ -44,7 +44,9 @@ namespace Workshop.Gates;
 /// <param name="humanPaths">
 ///   The patterns whose change a person decides on, or the reviewers and the approver when
 ///   <paramref name="personReviewsProtected" /> is <see langword="false" />, which the report lists without failing the
-///   job.
+///   job. These and <paramref name="protectedPaths" /> are matched as <see cref="ProtectedPaths.Touched" /> does, and
+///   on a Workshop job, while the handed settings or GitHub's config have <see cref="GateSettings.JobsMayAddFiles" />
+///   on, as <see cref="ProtectedPaths.StandingFor" /> does.
 /// </param>
 /// <param name="folders">Where the jobs and <c>main</c>'s test count are kept.</param>
 /// <param name="time">The clock for the report.</param>
@@ -847,10 +849,12 @@ public sealed partial class Gate(
 
 		List<GateFailure> failures = [];
 		IReadOnlyList<ChangedFile> changed = branch.Changed;
+		string[] paths = [.. changed.Select(file => file.Path)];
+		bool comparesNames = ComparesNames(job, rulesOnGitHub);
 		(IReadOnlyList<string> touched, string[] added, IReadOnlyList<string> protectedChanged, string? unread) =
 			await JudgeProtectedAsync(
-				job, [.. changed.Select(file => file.Path)], protectedByEither, rulesOnGitHub, configOnGitHub, main.Tree,
-				cancellationToken).ConfigureAwait(false);
+				job, paths, protectedByEither, comparesNames, rulesOnGitHub, configOnGitHub, main.Tree, cancellationToken)
+				.ConfigureAwait(false);
 		string[] refused = [.. touched.Except(protectedChanged, StringComparer.Ordinal)];
 		if (refused.Length > 0)
 		{
@@ -935,8 +939,10 @@ public sealed partial class Gate(
 		string log = checkRun.Error.Length == 0 ? checkRun.Output : $"{checkRun.Output}\n==> standard error\n{checkRun.Error}";
 		// A change a person must decide on isn't a failure: the job still goes on to review, and is escalated at Approve
 		// where a person reviews such changes.
-		IReadOnlyList<string> forPerson = ProtectedPaths.Touched(humanByEither, changed.Select(file => file.Path));
-		IReadOnlyList<string> seen = ProtectedPaths.Touched(uiPaths ?? [], changed.Select(file => file.Path));
+		IReadOnlyList<string> forPerson = comparesNames
+			? ProtectedPaths.StandingFor(humanByEither, paths)
+			: ProtectedPaths.Touched(humanByEither, paths);
+		IReadOnlyList<string> seen = ProtectedPaths.Touched(uiPaths ?? [], paths);
 		// Advisory, for whoever reads the protected changes: no verdict changes a failure, the hold or the push.
 		IReadOnlyList<TighteningVerdict> tightening = await JudgeTighteningAsync(
 			worktree, branch, protectedChanged, cancellationToken).ConfigureAwait(false);
@@ -950,6 +956,13 @@ public sealed partial class Gate(
 			configOnGitHub));
 	}
 
+	// Whether a path that only stands for a protected or human one counts as it: on a Workshop job, where either config
+	// lets jobs add files, whoever the issue's author is.
+	private bool ComparesNames(GateJob job, GateSettings rulesOnGitHub)
+	{
+		return !job.Manual && (_settings.JobsMayAddFiles || rulesOnGitHub.JobsMayAddFiles);
+	}
+
 	// The protected paths among the changed ones, the ones of them the job may add, every one it may change, and why the
 	// issue author's access couldn't be read, when the job could add one only by that.
 	private async Task<(IReadOnlyList<string> Touched, string[] Added, IReadOnlyList<string> Allowed, string? Unread)>
@@ -957,6 +970,7 @@ public sealed partial class Gate(
 			GateJob job,
 			string[] changed,
 			IReadOnlyList<string> patterns,
+			bool comparesNames,
 			GateSettings rulesOnGitHub,
 			string? configOnGitHub,
 			string? tree,
@@ -972,22 +986,18 @@ public sealed partial class Gate(
 		// A Workshop job may change the ones intake listed, exactly, and never a file the Workshop owns.
 		string[] listed = [.. touched.Intersect(job.ProtectedFiles ?? [], StringComparer.Ordinal)
 			.Where(path => !OwnedFiles.Contains(_owned, path))];
-		if (!_settings.JobsMayAddFiles && !rulesOnGitHub.JobsMayAddFiles)
+		if (!comparesNames)
 		{
 			return (touched, [], listed, null);
 		}
 
-		// Where either config lets jobs add files, a path that only stands for one kept back or owned counts as
-		// protected too, and a file is owned by GitHub's list as by the one gate.cs read. While GitHub's can't be told,
-		// any protected path may stand for an owned one, and the job may change none.
+		// Here a path that only stands for a protected, kept-back or owned one counts as protected too, and a file is
+		// owned by GitHub's list as by the one gate.cs read. While GitHub's can't be told, any protected path may be an
+		// owned one, and the job may change none.
 		IReadOnlyList<string>? ownedOnGitHub = await ReadTrustedOwnedAsync(tree, cancellationToken).ConfigureAwait(false);
 		string[] owned = [.. _owned.Concat(ownedOnGitHub ?? []).Select(PatternOf)];
-		string[] keptBack =
-		[
-			.. _settings.OnlyByIssue, .. rulesOnGitHub.OnlyByIssue, .. owned, .. ownedOnGitHub is null ? patterns : [],
-		];
-		HashSet<string> either = [.. touched, .. ProtectedPaths.StandingFor(keptBack, changed)];
-		touched = [.. changed.Where(either.Contains)];
+		string[] keptBack = [.. _settings.OnlyByIssue, .. rulesOnGitHub.OnlyByIssue, .. owned];
+		touched = ProtectedPaths.StandingFor([.. patterns, .. keptBack], changed);
 		if (ownedOnGitHub is null)
 		{
 			return (touched, [], [], null);
