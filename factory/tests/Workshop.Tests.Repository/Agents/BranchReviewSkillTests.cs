@@ -597,7 +597,7 @@ public sealed class BranchReviewSkillTests
 		ArgumentNullException.ThrowIfNull(end);
 		ArgumentNullException.ThrowIfNull(shell);
 		string block = SafeGitCommand(WorkshopSkillPath);
-		string[] gitCalls = [.. Regex.Matches(block, @"(?<![./])\bgit\b[^\n]*").Select(call => call.Value)];
+		string[] gitCalls = [.. Regex.Matches(block, @"(?<![./-])\bgit\b[^\n]*").Select(call => call.Value)];
 		bool pull = command == Pull && row != "hook-refuses-without-the-variable";
 		string script = SafeGitScript(block, ".", "", command, pull);
 		string reached = row.EndsWith("-inherited", StringComparison.Ordinal) ? InheritedAddress : PersonsAddress;
@@ -658,8 +658,8 @@ public sealed class BranchReviewSkillTests
 					"git --no-pager -C \"$place\" config --name-only --get-regexp '^(filter|hook|merge)\\.' "
 						+ "|| [[ $? -eq 1 ]] \\",
 					"git --no-pager -C \"${places[0]}\" config --show-scope -z --get-regexp \\",
-					"git --no-pager --no-replace-objects --no-lazy-fetch -c core.commitGraph=false --shallow-file \"\"",
 					"git merge-file -L %X -L %S -L %Y --marker-size=%L %A %O %B' ;;",
+					"git --no-pager --no-replace-objects --no-lazy-fetch -c core.commitGraph=false --shallow-file \"\"",
 					"git --no-pager -C \"$folder\" <command>",
 				],
 				"a pager starts only on a terminal, so the option is read from the text of the git calls it makes");

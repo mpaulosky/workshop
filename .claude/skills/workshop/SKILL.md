@@ -246,15 +246,45 @@ The request: $ARGUMENTS
   write, where plain git runs the programs they name. Wherever this skill gives a git command to the safe git command,
   run this command from the repository's root, outside the sandbox, with `<folder>` the folder the command runs in, `.`
   for the main checkout and `.worktrees/<n>` for a Job's worktree, and `<command>` the command as written, without
-  `git`. `<worktree>` stays empty, but for a `worktree remove`, where it is the worktree to remove:
+  `git`. `<worktree>` stays empty, but for a `worktree remove`, where it is the worktree to remove.
+  `<repository>` is the `repository` the main checkout's `factory/config.json` names, read and trusted by step 6.1's
+  rule: with none, or one that rule doesn't trust, run no fetch and no pull, and stop and tell the person. Any other
+  command makes no use of it.
 
   ```bash
   (
     folder='<folder>' also='<worktree>'
-    list=$(for place in "$folder" ${also:+"$also"}; do
+    fail() { builtin echo "${1}" >&2; exit "${2:-1}"; }
+    places=()
+    for given in "$folder" ${also:+"$also"}; do
+      at=$(builtin pwd -P)
+      [[ $given == . ]] || at+="/$given"
+      { [[ -f $at/.git && ! -L $at/.git && -s $at/.git ]] \
+        || [[ $given == . && -d $at/.git && ! -L $at/.git ]]; } \
+        && [[ $(command git --no-pager -C "$at" rev-parse --show-toplevel 2> /dev/null) == "$at" ]] \
+        || fail 'NO WORKTREE' 2
+      places+=("$at")
+    done
+    list=$(for place in "${places[@]}"; do
       command git --no-pager -C "$place" config --name-only --get-regexp '^(filter|hook|merge)\.' || [[ $? -eq 1 ]] \
         || exit 1
     done) || exit 1
+    gpg=gpg x509=gpgsm ssh=ssh-keygen key='' refs=:
+    while IFS= builtin read -r -d '' scope && IFS= builtin read -r -d '' entry; do
+      case $scope in
+        system | global | command) ;;
+        failed) exit 1 ;;
+        *) continue ;;
+      esac
+      case ${entry%%$'\n'*} in
+        gpg.program | gpg.openpgp.program) gpg=${entry#*$'\n'} ;;
+        gpg.x509.program) x509=${entry#*$'\n'} ;;
+        gpg.ssh.program) ssh=${entry#*$'\n'} ;;
+        gpg.ssh.defaultkeycommand) key=${entry#*$'\n'} ;;
+        core.alternaterefscommand) refs=${entry#*$'\n'} ;;
+      esac
+    done < <(command git --no-pager -C "${places[0]}" config --show-scope -z --get-regexp \
+      '^(gpg\.|core\.alternaterefscommand$)' || [[ $? -eq 1 ]] || builtin printf 'failed\0\0')
     count=${GIT_CONFIG_COUNT:-0}
     off() {
       export "GIT_CONFIG_KEY_$count=${1}" "GIT_CONFIG_VALUE_$count=${2}"
@@ -267,6 +297,11 @@ The request: $ARGUMENTS
     off merge.autoStash false
     off pull.rebase false
     off maintenance.auto false
+    off gpg.program "$gpg"
+    off gpg.x509.program "$x509"
+    off gpg.ssh.program "$ssh"
+    off gpg.ssh.defaultKeyCommand "$key"
+    off core.alternateRefsCommand "$refs"
     while IFS= read -r key; do
       case $key in
         filter.*.clean | filter.*.smudge | filter.*.process) off "$key" '' ;;
@@ -275,6 +310,45 @@ The request: $ARGUMENTS
         merge.*.driver) off "$key" 'command git merge-file -L %X -L %S -L %Y --marker-size=%L %A %O %B' ;;
       esac
     done <<< "$list"
+    builtin set -- <command>
+    if [[ ${1} == fetch || ${1} == pull ]]; then
+      [[ -n '<repository>' ]] || fail 'NO REPOSITORY'
+      call=(command git --no-pager --no-replace-objects --no-lazy-fetch -c core.commitGraph=false --shallow-file ""
+        -c advice.graftFileDeprecated=false -c core.hooksPath=/dev/null)
+      here=("${call[@]}" -C "${places[0]}")
+      [[ ${1} == fetch ]] || branch=$("${here[@]}" symbolic-ref -q HEAD) || fail 'NO BRANCH'
+      command mkdir -p ~/.cache 2> /dev/null \
+        && own=$(command mktemp -d ~/.cache/workshop-safe-fetch.XXXXXX 2> /dev/null) || fail 'NO FOLDER'
+      trap 'command rm -rf -- "$own"' EXIT
+      apart=("${call[@]}" --git-dir="$own/git" -C "$own")
+      "${apart[@]}" -c core.sharedRepository=false init --bare --quiet --template= "$own/git" || fail 'NO FOLDER'
+      "${apart[@]}" -c transfer.fsckObjects=true -c fetch.fsckObjects=true -c maintenance.auto=false \
+        -c protocol.version=2 fetch --no-tags --no-recurse-submodules --quiet -- \
+        'https://github.com/<repository>.git' refs/heads/main:refs/heads/main || exit
+      main=$("${apart[@]}" rev-parse --verify --quiet 'refs/heads/main^{commit}') || fail 'NO IMPORT'
+      had=$("${here[@]}" rev-parse --verify --quiet 'refs/remotes/origin/main^{commit}')
+      if [[ $main != "$had" ]]; then
+        "${apart[@]}" cat-file -e "$had^{commit}" 2> /dev/null || had=
+        pack=$(builtin printf '%s\n' "$main" ${had:+"^$had"} | "${apart[@]}" pack-objects --revs -q "$own/pack") \
+          && packs=$("${here[@]}" rev-parse --path-format=absolute --git-common-dir)/objects/pack \
+          && (
+            builtin cd -- "$packs" 2> /dev/null && [[ $(builtin pwd -P) == "$packs" ]] || exit 1
+            for end in pack idx; do
+              command mv -fT -- "$own/pack-$pack.$end" "pack-$pack.$end" || exit 1
+            done
+          ) || fail 'NO IMPORT'
+      fi
+      export GIT_CONFIG_COUNT=$count GIT_NO_LAZY_FETCH=1
+      "${here[@]}" update-ref --no-deref -m 'fetch origin main' refs/remotes/origin/main "$main" || exit
+      [[ ${1} == pull ]] || exit 0
+      off "branch.${branch#refs/heads/}.remote" "$own/git"
+      off "branch.${branch#refs/heads/}.merge" refs/heads/main
+      off "url.$own/git.insteadOf" "$own/git"
+      off protocol.file.allow always
+      off fetch.prune false
+      off fetch.pruneTags false
+      off fetch.bundleURI ''
+    fi
     export GIT_CONFIG_COUNT=$count GIT_NO_LAZY_FETCH=1
     command git --no-pager -C "$folder" <command>
   )
@@ -284,8 +358,20 @@ The request: $ARGUMENTS
   filter, hook or file monitor that the git config of `<folder>` or of `<worktree>` names, no pager, no fetch of a
   missing object and no git inside a submodule. It starts none of git's automatic maintenance after a fetch, pull,
   merge or commit, whose settings can name a program too (`gc.recentObjectsHook`).
-  A diff is given with `--no-ext-diff --no-textconv` after the word
-  `diff`, so no external diff or text conversion runs. It keeps no autostash, and where the config names a merge driver,
+
+  It fetches only from `https://github.com/<repository>.git`, for a pull too, never from a remote the checkout names,
+  and sets `origin/main` to the `main` it got. That fetch runs in a new bare repository of its own under `~/.cache`,
+  which it removes however it ends, takes no tags and checks every object against its id; the pull then takes `main`
+  from there into the branch `<folder>` is on, and with no branch checked out it fails before it fetches.
+
+  It runs no remote or signing program that the git config of `<folder>` or of `<worktree>` names (`core.sshCommand`,
+  `credential.helper`, `remote.<name>.uploadpack`, an `insteadOf` helper, `core.alternateRefsCommand` or `gpg.program`):
+  it takes those only from the person's own git config. A signing program the person doesn't name is git's own default.
+  Before it lists anything, it fails with `NO WORKTREE` on stderr and runs no command when git would answer for another
+  folder than `<folder>` or `<worktree>`, by the status command's two looks. It exits 2 then.
+
+  A diff is given with `--no-ext-diff --no-textconv` after the word `diff`, so no external diff or text
+  conversion runs. It keeps no autostash, and where the config names a merge driver,
   git's own text merge runs in its place. When it can't list the filters, hooks and merge drivers, it runs no command
   and exits 1. For a pull alone, write `WORKSHOP_PULL=1` and a space before the last line's `command`: that prefix is
   how the main-checkout hook tells `/workshop`'s own pulls apart. Any exit code but 0 means the command failed: an empty
@@ -1988,6 +2074,9 @@ These hold wherever a manual job is, whether `/workshop manual` or `/workshop ru
   ```bash
   (
     folder="$(builtin pwd -P)/.worktrees/<n>"
+    [[ -f $folder/.git && ! -L $folder/.git && -s $folder/.git ]] \
+      && [[ $(command git --no-pager -C "$folder" rev-parse --show-toplevel 2> /dev/null) == "$folder" ]] \
+      || { builtin echo 'NO WORKTREE' >&2; exit 2; }
     list=$(command git --no-pager -C "$folder" config --name-only --get-regexp '^(filter|hook)\.') || [[ $? -eq 1 ]] \
       || exit 1
     count=${GIT_CONFIG_COUNT:-0}
@@ -2011,7 +2100,9 @@ These hold wherever a manual job is, whether `/workshop manual` or `/workshop ru
 
   It exits with `dotnet format`'s exit code. When it can't list the filters and hooks, it runs no `dotnet format` and
   exits 1. A format command that fails is never committed as a fix: leave what it changed uncommitted, and the job
-  parks.
+  parks. Before it lists anything, it fails with `NO WORKTREE` and runs no `dotnet format` when `.worktrees/<n>` holds no
+  `.git` file of its own, or when git's top-level folder there is another one (`core.worktree`): git would answer for
+  another folder. It exits 2 then.
 
   That rerun of the merge after a failed check is a merge like any other: make step 7.4's review diff check once the
   checks have run again and right before `job.cs merge <n> --head <head>`.
