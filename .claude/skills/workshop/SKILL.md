@@ -1109,8 +1109,9 @@ again before the next gate or baseline.
    `job.cs move <n> escalated --note "gate failed again: Gate.ProtectedPath"` and stop.
    Where `gate.jobsMayAddFiles` is `true`, `Gate.ProtectedPath` names only a file that still needs the issue to name it
    (`.claude/settings.json`, `.claude/settings.local.json`, `.claude/hooks/**`, `factory/workshop.json` and the paths
-   `gate.issueMustName` lists), a file the Workshop owns, each in any letter case, a file of a job whose author's write
-   access wasn't recorded, any the issue doesn't name while the main checkout's `factory/config.json` isn't the one
+   `gate.issueMustName` lists), a file the Workshop owns, each also in another letter case, under a look-alike name or
+   as an entry in the place of a folder above it, a file of a job whose author's write access GitHub didn't confirm, any
+   the issue doesn't name while the main checkout's `factory/config.json` isn't the one
    GitHub's `main` holds, or any at all while its `factory/workshop.json` isn't.
 4. `PASS` then `PUSHED`: open the pull request with one command, run outside the sandbox. `<title>` is
    `<type>(<scope>): <Summary>` and `<body>` the body's text, each from your conversation and each in single quotes
@@ -1478,7 +1479,10 @@ stay out of it: step 6.8's summary names them.
    diff, since the change isn't public yet. Write each reason in that comment as a code span, fenced with one backtick
    more than its longest run of them, so an `@name` or a `#12` in it pings nobody and links nothing: a reason quotes
    the branch's own text. When a reason starts or ends with a backtick, put a space between it and the fence on each
-   side, as `job.cs` does for a move's note, so the span can't be left open. When the job comes here from step 7.1
+   side, as `job.cs` does for a move's note, so the span can't be left open. Write each protected path in that comment
+   as a code span too, on one line, with every line break in it written as a space, fenced the same way, its space
+   beside a leading or trailing backtick included: the job may have chosen the file's name. When the job comes here
+   from step 7.1
    with the approver's answer, leave its rulings out of this comment, since the change isn't public yet: the person
    sees them in the question. Stop and ask the person
    ([Ask the person](#ask-the-person)): a go-ahead at the commit of the copy shown, changes, or a drop. When

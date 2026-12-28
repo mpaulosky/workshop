@@ -9428,7 +9428,7 @@ public sealed class GateTests : IDisposable
 		outcome.Value!.Failures.Should().BeEquivalentTo([NotNamed(changed)]);
 	}
 
-	// The mark on its move is one no manual job gets, so the track alone has to keep the list out.
+	// GitHub would say the issue's author can write, so the track alone has to keep the list out.
 	[Fact]
 	public async Task GateJobAsync_JobsMayAddFilesOnAManualJob_ListsNothingAsAdded()
 	{

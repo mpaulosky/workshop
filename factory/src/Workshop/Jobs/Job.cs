@@ -156,14 +156,6 @@ public sealed record Job(
 		}
 	}
 
-	/// <summary>
-	///   Gets a value indicating whether a Workshop job's last move to <see cref="JobStage.Spec" /> found that the
-	///   issue's author can write to the repository (<see cref="JobEvent.AuthorCanWrite" />), without which
-	///   <c>gate.jobsMayAddFiles</c> lets the job add nothing.
-	/// </summary>
-	[JsonIgnore]
-	public bool AuthorCanWrite => Track == JobTrack.Workshop && LastSpec is { AuthorCanWrite: true };
-
 	/// <summary>Gets the job's latest move to <see cref="JobStage.Spec" />, or none when it never got there.</summary>
 	internal JobEvent? LastSpec => History.LastOrDefault(move => move.To == JobStage.Spec);
 

@@ -13,7 +13,9 @@
   out) the runner never runs `gh`, which would ask the repository `origin` names: it refuses each call with exit
   code 1 and an error that says why, `factory/config.json names no repository on GitHub, so GitHub isn't asked.` or
   `factory/config.json names <repository>, which WORKSHOP_TRUSTED_REPOSITORIES doesn't list, so GitHub isn't
-  asked.`, each with what to do about it, and the adapters answer `GitHub.Failed` with that error. Only the call is
+  asked.`, each with what to do about it, and the adapters answer `GitHub.Failed` with that error. A `gate.cs`
+  run in which a Workshop job would add a protected file (below) asks for the issue's author through such a runner
+  too, with the `repository` that GitHub's own `factory/config.json` names. Only the call is
   refused, never the script: `job.cs` commands that call no GitHub, such as `stop`, `resume`, `list` and `answer`,
   keep working, and one that does, such as `queue`, fails as for a call GitHub refused. `clean.cs` asks for a
   branch's
@@ -452,13 +454,14 @@
   refuses one without `admin` or `write` with `Job.UntrustedAuthor`, a GitHub call that fails with its error, and an
   `intake.json` it can't read, leaving the job at Intake. With `gate.jobsMayAddFiles` `true` and no file listed, an
   author who can't write, or a GitHub call that fails, refuses nothing: the move goes on without recording
-  `JobEvent.AuthorCanWrite`, and the Gate lets the job add no file; the failed call leaves a line in the move's
+  `JobEvent.AuthorCanWrite`, which the Gate doesn't go by: it asks GitHub itself before the job adds a file; the failed
+  call leaves a line in the move's
   warning (`Pipeline.CommentWarning`). A 404 there reads as `none`, since an
   organisation's member may not be the repository's collaborator. The move records the files it checked
   (`JobEvent.ProtectedFiles`), and the Gate and the go-ahead's protected patch trust only those of the files
   `intake.json` lists (`Job.TrustedProtectedFiles`): one it lists after the move, or on a job whose `job.json` can't
   be read, counts as unlisted. The files `gate.jobsMayAddFiles` lets a job add need no list, only the author's write
-  access. A manual job's person names its files, so its list is trusted as written.
+  access when the Gate asks. A manual job's person names its files, so its list is trusted as written.
 - `job.cs pr <issue> --title <title> --body-file <file>` opens a job's draft pull request from the branch its
   worktree is on (`IWorktreeBranch`, `GitWorktreeBranch`), which must be the job's (`feature/<issue>-*` or
   `fix/<issue>-*`), unless the branch already has one open, and prints `OPENED <pr>` or `EXISTS <pr>`. It creates it
@@ -635,9 +638,11 @@
   or add a protected file the issue doesn't name. The Gate lists each in `gate.json` as `addedFiles` and in
   `protectedChanged`. `.claude/settings.json`, `.claude/settings.local.json`, `.claude/hooks/**`,
   `factory/workshop.json` and the paths `gate.issueMustName` lists still need the issue to name them, and a file
-  the Workshop owns is always refused. The Gate compares every changed path with both in any letter case, also one no
-  protected path matches. The issue's author needs write access, which the move to Spec records as
-  `JobEvent.AuthorCanWrite`. The setting counts only when the main checkout's `factory/config.json` is the file
+  the Workshop owns is always refused. The Gate compares every changed path with both, also one no protected path
+  matches: in any letter case, with a look-alike character read as the letter it resembles, and with an entry in the
+  place of a folder above such a file. The issue's author needs write access: the Gate asks GitHub for it whenever a job
+  would add a file, and the `JobEvent.AuthorCanWrite` the move to Spec saves is only a record. The setting counts only
+  when the main checkout's `factory/config.json` is the file
   GitHub's `main` holds, and its `factory/workshop.json` is too, or GitHub's `main` has none: while that
   `factory/workshop.json` isn't, a protected file the issue names is refused too.
   Then `--push` doesn't

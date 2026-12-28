@@ -14,6 +14,7 @@ using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
 
+using Workshop.Cleanup;
 using Workshop.Config;
 using Workshop.Issues;
 using Workshop.Jobs;
@@ -97,6 +98,14 @@ namespace Workshop.Gates;
 ///   and the worktree is still clean at it. Left out or blank, nothing is
 ///   recorded or reused, no fresh checkout is made and nothing more is read for it.
 /// </param>
+/// <param name="gh">
+///   Runs <c>gh</c>, which the Gate asks whether the issue's author can write when a job would add a protected file;
+///   the person's own <c>gh</c> when left out.
+/// </param>
+/// <param name="trustedRepositories">
+///   The repositories a person vouches for (<see cref="TrustedRepositories" />), the only ones <paramref name="gh" />
+///   is asked about; the ones the person's <c>WORKSHOP_TRUSTED_REPOSITORIES</c> names when left out.
+/// </param>
 public sealed partial class Gate(
 	ICommandRunner git,
 	IBranchChanges branches,
@@ -115,11 +124,16 @@ public sealed partial class Gate(
 	IReadOnlyList<string>? trustedBuildFiles = null,
 	GitBranchPush? branchPush = null,
 	bool personReviewsProtected = true,
-	string? testedTreeFolder = null)
+	string? testedTreeFolder = null,
+	ICommandRunner? gh = null,
+	IReadOnlyList<string>? trustedRepositories = null)
 {
 	private readonly GateSettings _settings = settings ?? GateSettings.Default;
 	private readonly IReadOnlyList<string> _owned = ownedFiles ?? [];
 	private readonly IReadOnlyList<string> _trusted = trustedBuildFiles ?? [];
+	private readonly ICommandRunner _gh = gh ?? new ProcessCommandRunner("gh");
+	private readonly IReadOnlyList<string> _trustedRepositories = trustedRepositories
+		?? TrustedRepositories.Parse(Environment.GetEnvironmentVariable(TrustedRepositories.Variable));
 
 	private const double MinimumLineCoverage = 0.8;
 	private const int TabWidth = 2;
@@ -189,8 +203,8 @@ public sealed partial class Gate(
 		IReadOnlyList<string> listed = intake.Value?.ProtectedFiles ?? [];
 		IReadOnlyList<string> protectedFiles = read?.TrustedProtectedFiles(listed) ?? [];
 		GateJob job = new(
-			intake.Value?.Kind, intake.Value?.Surfaces?.Contains(Surface.Ui) == true, merge, manual, protectedFiles, head,
-			MayAddFiles: _settings.JobsMayAddFiles && read is { AuthorCanWrite: true });
+			issue, intake.Value?.Kind, intake.Value?.Surfaces?.Contains(Surface.Ui) == true, merge, manual, protectedFiles,
+			head, MayAddFiles: _settings.JobsMayAddFiles && read is { Track: JobTrack.Workshop });
 		string? intakeId = folder.IntakeFingerprint();
 		Outcome<JudgedRun> judged = await JudgeAsync(
 				folder.Worktree, baseline, job, lastChecks, folder.ReadBuildNotes(), folder.ReadSpec(), cancellationToken)
@@ -833,7 +847,7 @@ public sealed partial class Gate(
 
 		List<GateFailure> failures = [];
 		IReadOnlyList<ChangedFile> changed = branch.Changed;
-		(IReadOnlyList<string> touched, string[] added, IReadOnlyList<string> protectedChanged) =
+		(IReadOnlyList<string> touched, string[] added, IReadOnlyList<string> protectedChanged, string? unread) =
 			await JudgeProtectedAsync(
 				job, [.. changed.Select(file => file.Path)], protectedByEither, rulesOnGitHub, configOnGitHub, main.Tree,
 				cancellationToken).ConfigureAwait(false);
@@ -843,7 +857,10 @@ public sealed partial class Gate(
 			failures.Add(new GateFailure(
 				"Gate.ProtectedPath",
 				"The job changed protected paths intake's protectedFiles doesn't name, or the Workshop owns: "
-				+ $"{NamesOf(refused)}."));
+				+ $"{NamesOf(refused)}."
+				+ (unread is null
+					? string.Empty
+					: $" The issue author's access couldn't be read, so the job could add none: {unread}")));
 		}
 
 		if (CheckKind(kind, changed) is GateFailure kindViolation)
@@ -933,8 +950,9 @@ public sealed partial class Gate(
 			configOnGitHub));
 	}
 
-	// The protected paths among the changed ones, the ones of them the job may add, and every one it may change.
-	private async Task<(IReadOnlyList<string> Touched, string[] Added, IReadOnlyList<string> Allowed)>
+	// The protected paths among the changed ones, the ones of them the job may add, every one it may change, and why the
+	// issue author's access couldn't be read, when the job could add one only by that.
+	private async Task<(IReadOnlyList<string> Touched, string[] Added, IReadOnlyList<string> Allowed, string? Unread)>
 		JudgeProtectedAsync(
 			GateJob job,
 			string[] changed,
@@ -948,7 +966,7 @@ public sealed partial class Gate(
 		// The Manual Gate: a person may change protected paths, so they're listed for the security reviewer instead.
 		if (job.Manual)
 		{
-			return (touched, [], touched);
+			return (touched, [], touched, null);
 		}
 
 		// A Workshop job may change the ones intake listed, exactly, and never a file the Workshop owns.
@@ -956,7 +974,7 @@ public sealed partial class Gate(
 			.Where(path => !OwnedFiles.Contains(_owned, path))];
 		if (!_settings.JobsMayAddFiles && !rulesOnGitHub.JobsMayAddFiles)
 		{
-			return (touched, [], listed);
+			return (touched, [], listed, null);
 		}
 
 		// Where either config lets jobs add files, a path that only stands for one kept back or owned counts as
@@ -972,33 +990,38 @@ public sealed partial class Gate(
 		touched = [.. changed.Where(either.Contains)];
 		if (ownedOnGitHub is null)
 		{
-			return (touched, [], []);
+			return (touched, [], [], null);
 		}
 
 		listed = [.. touched.Intersect(job.ProtectedFiles ?? [], StringComparer.Ordinal)];
 		listed = [.. listed.Except(ProtectedPaths.StandingFor(owned, listed), StringComparer.Ordinal)];
 		string[] unlisted = [.. touched.Except(job.ProtectedFiles ?? [], StringComparer.Ordinal)];
-		string[] added = job.MayAddFiles && unlisted.Length > 0
-			? await AddedAsync(unlisted, configOnGitHub, owned, cancellationToken).ConfigureAwait(false)
-			: [];
-		return (touched, added, [.. touched.Where(path => listed.Contains(path) || added.Contains(path))]);
+		string[] open = [.. unlisted.Except(ProtectedPaths.StandingFor(keptBack, unlisted), StringComparer.Ordinal)];
+		(string[] added, string? unread) = job.MayAddFiles && open.Length > 0
+			? await AddedAsync(job.Issue, open, configOnGitHub, cancellationToken).ConfigureAwait(false)
+			: ([], null);
+		return (touched, added, [.. touched.Where(path => listed.Contains(path) || added.Contains(path))], unread);
 	}
 
-	// The ones of these protected files, which intake didn't list, that the job may add: not a path only an issue may
-	// name, nor a file the Workshop owns, which no job changes, each in any letter case and with what stands in a
-	// folder's place. Sandboxed commands can write the config gate.cs read, so a job adds files only while the main
-	// checkout's config is the one GitHub's main holds and says so itself.
-	private async Task<string[]> AddedAsync(
-		string[] unlisted, string? configOnGitHub, string[] ownedPatterns, CancellationToken cancellationToken)
+	// These protected files, which intake didn't list and nothing keeps back, when the job may add them. Sandboxed
+	// commands can write the config gate.cs read, so a job adds files only while the main checkout's config is the one
+	// GitHub's main holds and says so itself. They can write job.json too, so GitHub says whether the issue's author can
+	// write, asked in the repository that config names and never by the mark on the job's move to Spec. Why GitHub's
+	// answer couldn't be read is handed back.
+	private async Task<(string[] Added, string? Unread)> AddedAsync(
+		int issue, string[] files, string? configOnGitHub, CancellationToken cancellationToken)
 	{
 		if (await ReadTrustedConfigAsync(configOnGitHub, cancellationToken).ConfigureAwait(false)
-				is not { GateRules: { JobsMayAddFiles: true } rules })
+				is not { GateRules.JobsMayAddFiles: true } config)
 		{
-			return [];
+			return ([], null);
 		}
 
-		return [.. unlisted.Except(
-			ProtectedPaths.StandingFor([.. rules.OnlyByIssue, .. ownedPatterns], unlisted), StringComparer.Ordinal)];
+		GhIssueTracker issues = new(CleanCli.Gh(_gh, config.Repository, _trustedRepositories));
+		Outcome<IssueAuthor> author = await issues.ReadAuthorAsync(issue, cancellationToken).ConfigureAwait(false);
+		return author.Value is IssueAuthor known
+			? (known.CanWrite ? files : [], null)
+			: ([], $"{author.ErrorCode}: {author.Message}");
 	}
 
 	// The pattern of an owned.txt line, in which one ending in a slash is a folder.

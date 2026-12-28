@@ -53,8 +53,8 @@ namespace Workshop.Jobs;
 /// </param>
 /// <param name="AuthorCanWrite">
 ///   On a Workshop job's move to <see cref="JobStage.Spec" /> where <c>gate.jobsMayAddFiles</c> is <c>true</c>, whether
-///   the issue's author had write access to the repository, which lets the job change protected files the issue doesn't
-///   name. A later move back to Spec carries it forward. Left out of the file when false.
+///   the issue's author had write access to the repository. It's only a record: the Gate asks GitHub itself before the
+///   job adds a protected file. A later move back to Spec carries it forward. Left out of the file when false.
 /// </param>
 public sealed record JobEvent(
 	JobStage From,

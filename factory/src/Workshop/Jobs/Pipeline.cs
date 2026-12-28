@@ -725,9 +725,9 @@ public sealed class Pipeline(
 
 		// The Gate lets a Workshop job change the protected files intake listed, so only an author who could push them
 		// may have them listed; an organisation's read-only members can't. The move records the list it checked, the
-		// only one the Gate trusts, and whether the author can write, without which the job adds none. A send-back for
-		// tests, or a widening, is no second intake, so it checks nothing and carries forward what the job's earlier move
-		// to Spec recorded: intake.json, which may have changed since, isn't read.
+		// only one the Gate trusts, and, only for the record, whether the author can write: the Gate asks again before the
+		// job adds a file. A send-back for tests, or a widening, is no second intake, so it checks nothing and carries
+		// forward what the job's earlier move to Spec recorded: intake.json, which may have changed since, isn't read.
 		JobFolder folder = folders.For(issue);
 		Outcome<IssueAuthor>? unreadAuthor = null;
 		if ((tests || widen) && next.Stage == JobStage.Spec && next.Track == JobTrack.Workshop)
@@ -831,7 +831,10 @@ public sealed class Pipeline(
 		moved = saved;
 		if (unreadAuthor is not null)
 		{
-			Warn(next, "its author's write access couldn't be read, so this job can add no protected file", unreadAuthor);
+			Warn(
+				next,
+				"its author's write access couldn't be read, so the Gate has to ask again before this job adds a protected file",
+				unreadAuthor);
 		}
 
 		DeleteQuestion(next);
