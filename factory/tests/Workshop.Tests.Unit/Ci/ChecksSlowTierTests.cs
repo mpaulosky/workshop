@@ -34,10 +34,10 @@ namespace Workshop.Tests.Unit.Ci;
 // Each fake build writes a line to the file builds: what it builds, its TMPDIR, that folder's mode and what it holds.
 // It then leaves an empty folder with a six-character name and a folder with a file in its TMPDIR, and a folder that
 // can't be emptied when the file build-locks exists. The file build says how the solution's build ends, and
-// build.<script> how a script's does: fail, or hang-until-told, which makes a folder in its TMPDIR once it's told, as a
-// real build that outlives its run does. That one also starts a child, which writes the file child-started, goes on
-// after the build ends, waits up to 30 seconds for the builds' folder to go and then makes a folder in it again.
-// TERM ends the child, but not with hang-until-told-child-ignores-term. Build number n writes the arguments it got after
+// build.<script> how a script's does: fail, or hang-until-told, which makes a folder in its TMPDIR once it's told, as
+// a real build that outlives its run does. That one also starts a child, which writes the file child-started, goes on
+// after the build ends, waits up to 30 seconds for the builds' folder to go and then makes a folder in it again. TERM
+// ends the child, but not with hang-until-told-child-ignores-term. Build number n writes the arguments it got after
 // build to the file arguments-<n>, a NUL after each.
 //
 // Each fake command writes its name and its TMPDIR to the file commands, and the summary's run its results folder to
