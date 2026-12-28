@@ -3652,7 +3652,8 @@ public sealed class PipelineTests : IDisposable
 		_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(Job.Start(42, "Pin the CI image"));
 	}
 
-	// Neither is a second intake, so what the first move learned of the author stands, whoever the author is by now.
+	// Neither is a second intake, so what the latest intake's move learned of the author stands, whoever the author is by
+	// now and whatever an earlier one learned.
 	[Theory]
 	[InlineData(true, true)]
 	[InlineData(true, false)]
@@ -3665,7 +3666,8 @@ public sealed class PipelineTests : IDisposable
 		{
 			AuthorCanWrite = marked,
 		};
-		Save(new Job(42, "Pin the CI image", tests ? JobStage.Review : JobStage.Approve, 2, [spec]));
+		JobEvent earlier = spec with { AuthorCanWrite = !marked };
+		Save(new Job(42, "Pin the CI image", tests ? JobStage.Review : JobStage.Approve, 2, [earlier, spec]));
 		Author(Outcome<IssueAuthor>.Ok(new IssueAuthor("octo-cat", marked ? "read" : "admin")));
 
 		// Act
@@ -3675,7 +3677,7 @@ public sealed class PipelineTests : IDisposable
 		// Assert
 		moved.ErrorCode.Should().BeNull(moved.Message);
 		Job saved = _jobs.For(42).ReadJob().Value!;
-		saved.History.Should().HaveCount(2);
+		saved.History.Should().HaveCount(3);
 		saved.History[^1].To.Should().Be(JobStage.Spec);
 		saved.History[^1].AuthorCanWrite.Should().Be(marked);
 		await _issues.DidNotReceiveWithAnyArgs().ReadAuthorAsync(default, TestContext.Current.CancellationToken);
