@@ -351,7 +351,8 @@
   - the Gate's `Gate.NoWorktree`, `Gate.NotJobBranch` (the worktree, not the branch), `Gate.DirtyWorktree`,
     `Gate.BuildFileAbove`, `Gate.ProtectedPath`, `Gate.KindViolation`, `Gate.ReceivedSnapshot`, `Gate.SnapshotChanged`,
     `Gate.LongLine`, `Gate.NotMeasured` and `Gate.LowCoverage`, and the log that a failed `checks.sh` on main names;
-  - the retro's line that says the total is incomplete (each model's name);
+  - the retro's line that says the total is incomplete (each model's name), and its lines under `## Follow-ups by file`
+    (each file's path);
   - `clean.cs`'s `KEPT local <branch>: checked out at <path>, outside .worktrees/` and `REMOVED worktree <path>`.
 
   Any other message may print such text as it is. `Shown` gives one space for each character `HiddenText.BreaksOrHides`
