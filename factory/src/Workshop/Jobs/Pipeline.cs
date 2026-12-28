@@ -133,8 +133,8 @@ public sealed class Pipeline(
 	///   <see cref="ResumeAsync" />, <see cref="MergeAsync" /> or <see cref="SyncAsync" /> left: the job is where the
 	///   call put it, but GitHub refused the comment on its issue, its <c>question.json</c> couldn't be deleted, or,
 	///   where <c>gate.jobsMayAddFiles</c> is <c>true</c>, a move to Spec couldn't read whether the issue's author can
-	///   write. A sync leaves such lines for each job it ended, in issue order. It's <see langword="null" /> when nothing went
-	///   wrong, or the call started, moved, resumed or ended nothing.
+	///   write. A sync leaves such lines for each job it ended, in issue order. It's <see langword="null" /> when
+	///   nothing went wrong, or the call started, moved, resumed or ended nothing.
 	///   A move to Rejected also leaves here, one line each, what GitHub refused after the job was saved: the close of
 	///   its issue, the list of open pull requests, the comment on one of the job's or its close, and the move of its
 	///   "blocked by" links to the issue replacing it, which leaves the issue open.
