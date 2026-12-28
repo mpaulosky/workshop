@@ -73,12 +73,13 @@ public sealed class GitBranchChangesTests
 		Git(
 			[
 				.. AsStored, "diff", "-z", "--name-status", "--no-renames", "--no-ext-diff", "--no-textconv",
-				$"origin/main...{Head}",
+				"--ignore-submodules=none", $"origin/main...{Head}",
 			],
 			new CommandResult(0, "M\0src/UI/Program.cs\0A\0tests/UI.Tests.Unit/Program Tests.cs\0", string.Empty));
 		Git(
 			[
 				.. AsStored, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--submodule=short", "--no-renames",
+				"--text", "--src-prefix=a/", "--dst-prefix=b/", "--inter-hunk-context=0",
 				$"origin/main...{Head}", "--", "*.cs", "*.razor",
 			],
 			new CommandResult(0, "--- a/src/UI/Program.cs\n+++ b/src/UI/Program.cs\n@@ -4,0 +5 @@\n+app.Run();\n", string.Empty));
@@ -128,12 +129,13 @@ public sealed class GitBranchChangesTests
 		Git(
 			[
 				.. AsStored, "diff", "-z", "--name-status", "--no-renames", "--no-ext-diff", "--no-textconv",
-				$"{main}...{Head}",
+				"--ignore-submodules=none", $"{main}...{Head}",
 			],
 			new CommandResult(0, string.Empty, string.Empty));
 		Git(
 			[
 				.. AsStored, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--submodule=short", "--no-renames",
+				"--text", "--src-prefix=a/", "--dst-prefix=b/", "--inter-hunk-context=0",
 				$"{main}...{Head}", "--", "*.cs", "*.razor",
 			],
 			new CommandResult(0, string.Empty, string.Empty));
@@ -174,7 +176,7 @@ public sealed class GitBranchChangesTests
 		Git(
 			[
 				.. AsStored, "diff", "-z", "--name-status", "--no-renames", "--no-ext-diff", "--no-textconv",
-				$"origin/main...{Head}",
+				"--ignore-submodules=none", $"origin/main...{Head}",
 			],
 			new CommandResult(0, string.Empty, string.Empty));
 		Git(
@@ -773,6 +775,166 @@ public sealed class GitBranchChangesTests
 		(await RealGit(git, root, "symbolic-ref", "HEAD")).Trim().Should().Be("refs/heads/decoy");
 	}
 
+	// With -diff, git calls the file binary and prints none of its lines, so a line too long would go unjudged.
+	[Fact]
+	public async Task ReadAsync_CommittedAttributeTurnsTheDiffOff_ReadsTheLongAddedLine()
+	{
+		// Arrange
+		const string line = "// 45678901234567890123456789012345678901234567890123456789"
+			+ "0123456789012345678901234567890123456789012345678901234567890!";
+		line.Length.Should().Be(121, "the line is one column over the limit of 120");
+		using TempDirectory folder = new();
+		ProcessCommandRunner git = new("git");
+		string root = await NewRepositoryAsync(git, folder);
+		await WorktreeGitTests.Planted.CommitAttributeAsync(git, root, "*.cs -diff");
+		string main = (await RealGit(git, root, "rev-parse", "HEAD")).Trim();
+		await RealGit(git, root, "checkout", "-b", "branch");
+		await CommitFileAsync(git, root, "branch.cs", line);
+		(await PlainDiffLinesAsync(git, root, main))
+			.Should().Contain("Binary files /dev/null and b/branch.cs differ", "the attribute is in force")
+			.And.NotContain(printed => printed.StartsWith('+'), "plain git prints no added line");
+		GitBranchChanges sut = new(git);
+
+		// Act
+		Outcome<BranchChanges> outcome = await sut.ReadAsync(root, main, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().BeNull(outcome.Message);
+		outcome.Value!.Added.Should().Equal(new AddedLine("branch.cs", 1, line));
+	}
+
+	// The file is in a folder named b, since one b/ is taken off the path git prints: with diff.noprefix, a file
+	// anywhere else is read under its real path either way.
+	[Theory]
+	[InlineData("diff.dstPrefix", "other/", "+++ other/b/branch.cs")]
+	[InlineData("diff.noprefix", "true", "+++ b/branch.cs")]
+	public async Task ReadAsync_ConfigChangesTheDiffsPrefixes_ReadsTheLineUnderItsRealPath(
+		string setting, string value, string plainHeader)
+	{
+		// Arrange
+		using TempDirectory folder = new();
+		ProcessCommandRunner git = new("git");
+		string root = await NewRepositoryAsync(git, folder);
+		string main = await CommitFileAsync(git, root, "start.txt", "start");
+		await RealGit(git, root, "checkout", "-b", "branch");
+		Directory.CreateDirectory(Path.Combine(root, "b"));
+		await CommitFileAsync(git, root, "b/branch.cs", "branch");
+		await RealGit(git, root, "config", setting, value);
+		(await PlainDiffLinesAsync(git, root, main))
+			.Should().Contain(plainHeader, "the setting is in force");
+		GitBranchChanges sut = new(git);
+
+		// Act
+		Outcome<BranchChanges> outcome = await sut.ReadAsync(root, main, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().BeNull(outcome.Message);
+		outcome.Value!.Added.Should().Equal(new AddedLine("b/branch.cs", 1, "branch"));
+	}
+
+	// With diff.interHunkContext, git joins nearby hunks and prints the unchanged lines between them, which would give
+	// the lines after them another number, and the next file's lines this file's path.
+	[Fact]
+	public async Task ReadAsync_ConfigJoinsNearbyHunks_ReadsEachLineUnderItsOwnPathAndNumber()
+	{
+		// Arrange
+		using TempDirectory folder = new();
+		ProcessCommandRunner git = new("git");
+		(string root, string main) = await RepositoryWithNearbyChangesAsync(git, folder);
+		await RealGit(git, root, "config", "diff.interHunkContext", "5");
+		(await PlainDiffLinesAsync(git, root, main))
+			.Should().Contain(" three", "the setting is in force");
+		GitBranchChanges sut = new(git);
+
+		// Act
+		Outcome<BranchChanges> outcome = await sut.ReadAsync(root, main, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().BeNull(outcome.Message);
+		outcome.Value!.Added.Should().Equal(
+			new AddedLine("a.cs", 2, "TWO"), new AddedLine("a.cs", 4, "FOUR"), new AddedLine("b.cs", 1, "second"));
+	}
+
+	// An inherited GIT_DIFF_OPTS overrides -U0 and brings the unchanged lines back, with the same harm as joined hunks.
+	[Theory]
+	[InlineData("-u3")]
+	[InlineData("--unified=3")]
+	public async Task ReadAsync_InheritedDiffOptionsAskForContext_ReadsEachLineUnderItsOwnPathAndNumber(string options)
+	{
+		// Arrange
+		using TempDirectory folder = new();
+		ProcessCommandRunner git = new("git");
+		(string root, string main) = await RepositoryWithNearbyChangesAsync(git, folder);
+		(await PlainDiffLinesAsync(git, root, main, options))
+			.Should().Contain(" one", "the variable is in force");
+		GitBranchChanges sut = new(new InheritingDiffOptions(git, options));
+
+		// Act
+		Outcome<BranchChanges> outcome = await sut.ReadAsync(root, main, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().BeNull(outcome.Message);
+		outcome.Value!.Added.Should().Equal(
+			new AddedLine("a.cs", 2, "TWO"), new AddedLine("a.cs", 4, "FOUR"), new AddedLine("b.cs", 1, "second"));
+	}
+
+	// A submodule git is told to ignore is left out of a diff, so one under a protected path would pass unnamed.
+	[Theory]
+	[InlineData("diff.ignoreSubmodules", false)]
+	[InlineData("diff.ignoreSubmodules", true)]
+	[InlineData("submodule.lib.ignore", false)]
+	[InlineData("submodule.lib.ignore", true)]
+	[InlineData(".gitmodules", false)]
+	[InlineData(".gitmodules", true)]
+	public async Task ReadAsync_SettingIgnoresSubmodules_ReportsTheSubmoduleAmongTheChangedFiles(string place, bool moved)
+	{
+		// Arrange
+		using TempDirectory folder = new();
+		ProcessCommandRunner git = new("git");
+		(string root, string main) = await RepositoryIgnoringItsSubmoduleAsync(git, folder, place, moved);
+		(await PlainDiffAsync(git, root, main, string.Empty, "--name-status", "--no-renames"))
+			.Should().NotContain(printed => printed.EndsWith("\tlib"), "the setting is in force");
+		ChangedFile[] expected = moved
+			? [new ChangedFile("M", "lib")]
+			: [new ChangedFile("A", ".gitmodules"), new ChangedFile("A", "lib")];
+		GitBranchChanges sut = new(git);
+
+		// Act
+		Outcome<BranchChanges> outcome = await sut.ReadAsync(root, main, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().BeNull(outcome.Message);
+		outcome.Value!.Changed.Should().Equal(expected);
+	}
+
+	// git diff-tree doesn't read diff.ignoreSubmodules, but it does read what the config and .gitmodules say of one
+	// submodule.
+	[Theory]
+	[InlineData("diff.ignoreSubmodules", false)]
+	[InlineData("diff.ignoreSubmodules", true)]
+	[InlineData("submodule.lib.ignore", false)]
+	[InlineData("submodule.lib.ignore", true)]
+	[InlineData(".gitmodules", false)]
+	[InlineData(".gitmodules", true)]
+	public async Task ReadAsync_SettingIgnoresSubmodules_ReportsTheSubmoduleAmongItsCommitsFiles(string place, bool moved)
+	{
+		// Arrange
+		using TempDirectory folder = new();
+		ProcessCommandRunner git = new("git");
+		(string root, string main) = await RepositoryIgnoringItsSubmoduleAsync(git, folder, place, moved);
+		string head = (await RealGit(git, root, "rev-parse", "HEAD")).Trim();
+		string[] files = moved ? ["lib"] : [".gitmodules", "lib"];
+		GitBranchChanges sut = new(git);
+
+		// Act
+		Outcome<BranchChanges> outcome = await sut.ReadAsync(root, main, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().BeNull(outcome.Message);
+		outcome.Value!.Commits.Should().BeEquivalentTo(
+			[new BranchCommit(head, files)], options => options.WithStrictOrdering());
+	}
+
 	// The Gate reads a branch outside the sandbox, and a job's commands can write the worktree's git config, which
 	// names programs git runs by itself: none of them runs, and the read answers as it would without them.
 	[Theory]
@@ -880,7 +1042,7 @@ public sealed class GitBranchChangesTests
 		// Every call is answered, whatever its options, so a read that lost some still runs and is judged below.
 		const string Read = $"-C|{Worktree}|{WorktreeGitTests.Options}";
 		const string Diff = "--no-ext-diff|--no-textconv";
-		const string Files = "diff-tree|--no-commit-id|--name-only|-r|-z|--no-textconv";
+		const string Files = "diff-tree|--no-commit-id|--name-only|-r|-z|--no-textconv|--ignore-submodules=none";
 
 		// What a command that reads the index or the worktree runs with: the seven shared overrides, beside the two of
 		// every read, and LC_ALL=C too where its warning about a folder it couldn't open is read. The first one's place
@@ -931,10 +1093,13 @@ public sealed class GitBranchChangesTests
 			(Read + "rev-parse|HEAD", WorktreeGitTests.Variables),
 			(Read + "rev-parse|--path-format=absolute|--git-path|info/grafts", null),
 			(Read + "rev-parse|--git-path|info/grafts", null),
-			(Read + $"diff|-z|--name-status|--no-renames|{Diff}|origin/main...", WorktreeGitTests.Variables),
 			(
-				Read + $"diff|-U0|--no-color|{Diff}|--submodule=short|--no-renames|origin/main...|--|*.cs|*.razor",
+				Read + $"diff|-z|--name-status|--no-renames|{Diff}|--ignore-submodules=none|origin/main...",
 				WorktreeGitTests.Variables),
+			(
+				Read + $"diff|-U0|--no-color|{Diff}|--submodule=short|--no-renames|--text|--src-prefix=a/|--dst-prefix=b/"
+					+ "|--inter-hunk-context=0|origin/main...|--|*.cs|*.razor",
+				"GIT_DIFF_OPTS=|GIT_GRAFT_FILE=/dev/null|GIT_NO_LAZY_FETCH=1"),
 			(Read + "merge-base|origin/main|", WorktreeGitTests.Variables),
 			(Read + "rev-list|--reverse|--no-merges|origin/main..", WorktreeGitTests.Variables),
 			(Read + Files + "|t1", WorktreeGitTests.Variables),
@@ -1141,28 +1306,33 @@ public sealed class GitBranchChangesTests
 	private void Commit(string sha, string files)
 	{
 		Git(
-			[.. AsStored, "diff-tree", "--no-commit-id", "--name-only", "-r", "-z", "--no-textconv", sha],
+			[
+				.. AsStored, "diff-tree", "--no-commit-id", "--name-only", "-r", "-z", "--no-textconv",
+				"--ignore-submodules=none", sha,
+			],
 			new CommandResult(0, files, string.Empty));
 	}
 
 	// Answers exactly this git command run in the worktree: a read, the lookup of the file of attributes included,
-	// only when it runs with GIT_GRAFT_FILE=/dev/null, GIT_NO_LAZY_FETCH=1 and nothing else, and a lookup of the
-	// grafts file only when it runs with no variables. A
-	// command of the status that reads the index or the worktree runs with the seven shared overrides more, and only
-	// those, but for the two that can warn about a folder they couldn't open: git status and the listing of the
-	// ignored files run with LC_ALL=C as well, the one language that warning is known in.
+	// only when it runs with GIT_GRAFT_FILE=/dev/null, GIT_NO_LAZY_FETCH=1 and nothing else, but for the diff that
+	// reads the added lines, which runs with an empty GIT_DIFF_OPTS as well, and a lookup of the grafts file only when
+	// it runs with no variables. A command of the status that reads the index or the worktree runs with the seven shared
+	// overrides more, and only those, but for the two that can warn about a folder they couldn't open: git status and
+	// the listing of the ignored files run with LC_ALL=C as well, the one language that warning is known in.
 	private void Git(string[] args, CommandResult result, bool shared = false, bool plain = false)
 	{
 		string[] expected = ["-C", Worktree, .. args];
 		string variables = WorktreeGitTests.SharedVariables + (plain ? "|LC_ALL=C" : string.Empty);
+		bool addedLines = args.Contains("-U0");
 		if (!args.Contains("info/grafts"))
 		{
 			_git.RunAsync(
 					Arg.Is<IReadOnlyList<string>>(actual => actual.SequenceEqual(expected)),
 					Arg.Is<IReadOnlyDictionary<string, string>>(environment =>
-						environment.Count == (shared ? 17 : 2) + (plain ? 1 : 0)
+						environment.Count == (shared ? 17 : 2) + (plain ? 1 : 0) + (addedLines ? 1 : 0)
 						&& environment.GetValueOrDefault("GIT_GRAFT_FILE") == "/dev/null"
 						&& environment.GetValueOrDefault("GIT_NO_LAZY_FETCH") == "1"
+						&& (!addedLines || environment.GetValueOrDefault("GIT_DIFF_OPTS") == string.Empty)
 						&& (!shared || string.Join(
 							'|', environment.OrderBy(variable => variable.Key, StringComparer.Ordinal)
 								.Select(variable => $"{variable.Key}={variable.Value}")) == variables)),
@@ -1310,6 +1480,86 @@ public sealed class GitBranchChangesTests
 		return (await RealGit(git, root, "rev-parse", "HEAD")).Trim();
 	}
 
+	// The lines a plain git diff prints of the branch's changed lines, with the options GIT_DIFF_OPTS gives it.
+	private static Task<string[]> PlainDiffLinesAsync(
+		ProcessCommandRunner git, string root, string main, string diffOptions = "")
+	{
+		return PlainDiffAsync(git, root, main, diffOptions, "-U0");
+	}
+
+	// The lines a plain git diff prints of the branch, with the repository's own config and attributes but without a
+	// person's git environment: their config, whose diff.noprefix or color.ui, say, would change them, the settings and
+	// the external diff their variables name, and their GIT_DIFF_OPTS.
+	private static async Task<string[]> PlainDiffAsync(
+		ProcessCommandRunner git, string root, string main, string diffOptions, params string[] options)
+	{
+		Dictionary<string, string> withoutAPersonsEnvironment = new(StringComparer.Ordinal)
+		{
+			["GIT_CONFIG_GLOBAL"] = "/dev/null",
+			["GIT_CONFIG_NOSYSTEM"] = "1",
+			["GIT_CONFIG_PARAMETERS"] = string.Empty,
+			["GIT_CONFIG_COUNT"] = "0",
+			["GIT_DIFF_OPTS"] = diffOptions,
+		};
+		CommandResult result = await git.RunAsync(
+			["-C", root, "diff", "--no-ext-diff", .. options, main, "HEAD"], withoutAPersonsEnvironment,
+			TestContext.Current.CancellationToken);
+		result.ExitCode.Should().Be(0, result.Error);
+		return result.Output.Split('\n');
+	}
+
+	// A real repository whose branch changes two lines of a.cs, one line apart, and adds b.cs: its root and main's
+	// commit.
+	private static async Task<(string Root, string Main)> RepositoryWithNearbyChangesAsync(
+		ICommandRunner git, TempDirectory folder)
+	{
+		string root = await NewRepositoryAsync(git, folder);
+		string main = await CommitFileAsync(git, root, "a.cs", "one\ntwo\nthree\nfour\nfive");
+		await RealGit(git, root, "checkout", "-b", "branch");
+		await CommitFileAsync(git, root, "a.cs", "one\nTWO\nthree\nFOUR\nfive");
+		await CommitFileAsync(git, root, "b.cs", "second");
+		return (root, main);
+	}
+
+	// A real repository whose branch adds the submodule lib in one commit, or moves the one main has to another commit,
+	// with git told to ignore all of it in one place: a setting of the repository's config, or the committed
+	// .gitmodules. Answers its root and main's commit.
+	private static async Task<(string Root, string Main)> RepositoryIgnoringItsSubmoduleAsync(
+		ICommandRunner git, TempDirectory folder, string place, bool moved)
+	{
+		string root = await NewRepositoryAsync(git, folder);
+		string main = await CommitFileAsync(git, root, "start.txt", "start");
+		if (!moved)
+		{
+			await RealGit(git, root, "checkout", "-b", "branch");
+		}
+
+		await File.WriteAllTextAsync(
+			Path.Combine(root, ".gitmodules"),
+			"[submodule \"lib\"]\n\tpath = lib\n\turl = ./lib\n"
+				+ (place == ".gitmodules" ? "\tignore = all\n" : string.Empty),
+			TestContext.Current.CancellationToken);
+		await RealGit(git, root, "add", ".gitmodules");
+		await RealGit(git, root, "update-index", "--add", "--cacheinfo", $"160000,{Base},lib");
+		await RealGit(git, root, "commit", "-m", "lib");
+		if (moved)
+		{
+			main = (await RealGit(git, root, "rev-parse", "HEAD")).Trim();
+			await RealGit(git, root, "checkout", "-b", "branch");
+			await RealGit(git, root, "update-index", "--cacheinfo", $"160000,{Head},lib");
+
+			// git commit finds nothing to commit when it ignores the submodule, so it's told to commit anyway.
+			await RealGit(git, root, "commit", "--allow-empty", "-m", "move lib");
+		}
+
+		if (place != ".gitmodules")
+		{
+			await RealGit(git, root, "config", place, "all");
+		}
+
+		return (root, main);
+	}
+
 	private static async Task<string> RealGit(ICommandRunner git, string folder, params string[] args)
 	{
 		CommandResult result = await git.RunAsync(["-C", folder, .. args], TestContext.Current.CancellationToken);
@@ -1368,6 +1618,26 @@ public sealed class GitBranchChangesTests
 			}
 
 			return result;
+		}
+	}
+
+	// A git that inherits GIT_DIFF_OPTS: every call gets it, through both overloads, but one whose own variables name
+	// it, since a call's value replaces an inherited one.
+	private sealed class InheritingDiffOptions(ICommandRunner git, string options) : ICommandRunner
+	{
+		private const string Variable = "GIT_DIFF_OPTS";
+
+		public Task<CommandResult> RunAsync(IReadOnlyList<string> args, CancellationToken cancellationToken)
+		{
+			return RunAsync(args, new Dictionary<string, string>(StringComparer.Ordinal), cancellationToken);
+		}
+
+		public Task<CommandResult> RunAsync(
+			IReadOnlyList<string> args, IReadOnlyDictionary<string, string> environment, CancellationToken cancellationToken)
+		{
+			Dictionary<string, string> both = new(environment, StringComparer.Ordinal);
+			both.TryAdd(Variable, options);
+			return git.RunAsync(args, both, cancellationToken);
 		}
 	}
 
