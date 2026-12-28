@@ -126,9 +126,10 @@ public sealed class RepositoryConfigTests
 	}
 
 	// The pre-push hook and the person's own settings run outside the sandbox or say what agents may do, as the Claude
-	// Code settings and hooks do, so a job changes one only when the issue names it.
+	// Code settings and hooks do, and this config holds the list itself, so a job changes one only when the issue names
+	// it.
 	[Fact]
-	public void Load_TheRepositorysConfig_KeepsItsHooksAndThePersonsSettingsForTheIssueToName()
+	public void Load_TheRepositorysConfig_KeepsItsHooksSettingsAndConfigForTheIssueToName()
 	{
 		// Arrange
 		string path = Path.Combine(RepositoryRoot.Find(), "factory", "config.json");
@@ -138,7 +139,8 @@ public sealed class RepositoryConfigTests
 
 		// Assert
 		outcome.ErrorCode.Should().BeNull();
-		outcome.Value!.GateRules.IssueMustName.Should().BeEquivalentTo(".github/hooks/**", "personal/settings.json");
+		outcome.Value!.GateRules.IssueMustName.Should()
+			.BeEquivalentTo(".github/hooks/**", "personal/settings.json", "factory/config.json");
 	}
 
 	// Each of these says what a job does with a file the issue doesn't name, which the setting changes.
@@ -187,11 +189,12 @@ public sealed class RepositoryConfigTests
 			"With `gate.jobsMayAddFiles` `true` in `factory/config.json`, `false` when left out, a Workshop job may also "
 			+ "change or add a protected file the issue doesn't name. The Gate lists each in `gate.json` as `addedFiles` "
 			+ "and in `protectedChanged`. `.claude/settings.json`, `.claude/settings.local.json`, `.claude/hooks/**`, "
-			+ "`factory/workshop.json` and the paths `gate.issueMustName` lists still need the issue to name them, a file "
-			+ "the Workshop owns is always refused, and an added file is compared with both in any letter case. The issue's "
-			+ "author needs write access, which the move to Spec records as `JobEvent.AuthorCanWrite`. The setting counts "
+			+ "`factory/workshop.json` and the paths `gate.issueMustName` lists still need the issue to name them, and a "
+			+ "file the Workshop owns is always refused. The Gate compares every changed path with both in any letter case, "
+			+ "also one no protected path matches. The issue's author needs write access, which the move to Spec records as `JobEvent.AuthorCanWrite`. The setting counts "
 			+ "only when the main checkout's `factory/config.json` is the file GitHub's `main` holds, and its "
-			+ "`factory/workshop.json` is too, or GitHub's `main` has none.");
+			+ "`factory/workshop.json` is too, or GitHub's `main` has none: while that `factory/workshop.json` isn't, a "
+			+ "protected file the issue names is refused too.");
 	}
 
 	// With the setting off, the repository's own docs would be wrong to say a person reads each protected change.
