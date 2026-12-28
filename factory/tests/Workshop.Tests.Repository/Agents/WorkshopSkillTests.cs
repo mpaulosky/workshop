@@ -12351,4 +12351,226 @@ public sealed class WorkshopSkillTests
 			return File.ReadAllLines(Path.Combine(scratch, file));
 		}
 	}
+
+	// Variables a person's shell may export under the release wait's own names, and a CDPATH, before the wait starts.
+	private const string PersonsCadence = """
+		export CDPATH=/ RELEASE_CADENCE=theirs cadence=theirs merged=theirs look=theirs
+
+		""";
+
+	private const string PersonsMilestoneCadence = """
+		export CDPATH=/ RELEASE_CADENCE=milestone cadence=milestone merged= look=theirs
+
+		""";
+
+	// With releases by milestone, a merge opens no blog pull request, so a wait for one would only lose its time.
+	[Theory]
+	[InlineData("")]
+	[InlineData(PersonsCadence)]
+	public async Task ReleaseWaitScript_MilestoneCadence_SkipsTheWaitAndExitsZero(string personsVariables)
+	{
+		// Arrange
+		string script = personsVariables + ReleaseWaitScript();
+
+		// Act
+		ReleaseWait wait = await RunReleaseWaitAsync(script, "milestone", "never");
+
+		// Assert
+		wait.ShouldHaveEnded(exitCode: 0, looks: 0, sleeps: 0);
+	}
+
+	// A row holds what the read of the variable answers, and the look from which the blog pull request shows as merged.
+	[Theory]
+	[InlineData("unset", "never", 1, 15, 15)]
+	[InlineData("unset", "1", 0, 1, 0)]
+	[InlineData("unset", "15", 0, 15, 14)]
+	[InlineData("unset", "16", 1, 15, 15)]
+	[InlineData("empty", "2", 0, 2, 1)]
+	[InlineData("spaces", "2", 0, 2, 1)]
+	[InlineData("merge", "2", 0, 2, 1)]
+	[InlineData("milestones", "2", 0, 2, 1)]
+	[InlineData("per-milestone", "2", 0, 2, 1)]
+	[InlineData("milestone-then-fails", "2", 0, 2, 1)]
+	[InlineData("milestone-then-times-out", "2", 0, 2, 1)]
+	[InlineData("unset", "2-after-a-failure", 0, 2, 1)]
+	[InlineData("unset", "2", 0, 2, 1, PersonsMilestoneCadence)]
+	public async Task ReleaseWaitScript_AnyOtherCadence_LooksEachMinuteForFifteenMinutesAtMost(
+		string cadence, string merged, int exitCode, int looks, int sleeps, string personsVariables = "")
+	{
+		// Arrange
+		string script = personsVariables + ReleaseWaitScript();
+
+		// Act
+		ReleaseWait wait = await RunReleaseWaitAsync(script, cadence, merged);
+
+		// Assert
+		wait.ShouldHaveEnded(exitCode, looks, sleeps);
+	}
+
+	[Fact]
+	public void Body_ReleaseWait_SaysASkippedWaitGoesOnAndTheOtherLastsFifteenMinutes()
+	{
+		// Arrange
+		string skill = ReadSkill();
+		const string rule =
+			"When the repository's `RELEASE_CADENCE` variable is `milestone`, no merge opens one, so the script skips the "
+			+ "wait and exits 0 at once. A skipped wait is no failure: go on with the rest of this step. Otherwise, the "
+			+ "variable being unset or unreadable included, it exits 0 once the pull request has merged, and 1 after 15 "
+			+ "minutes: ```bash";
+
+		// Act
+		string step = ReleaseWaitStep(skill);
+
+		// Assert
+		step.Should().Contain(rule, "the rule stands whole, right before the script, with no exception between them")
+			.And.NotContain("30 minutes");
+	}
+
+	// The merge gate's checks can take half an hour, whatever the wait for the Release's pull request lasts.
+	[Fact]
+	public void Body_MergeWait_KeepsItsThirtyMinutes()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string step = MergeStep(skill);
+		string script = MergeWaitScript();
+
+		// Assert
+		step.Should().Contain(
+			"wait in the background for the pull request's checks, for up to 30 minutes from the first try:");
+		script.Should().Contain("for look in $(seq 30); do");
+	}
+
+	[Fact]
+	public void Docs_ReleaseWait_SaysWhenItIsSkippedAndHowLongItLasts()
+	{
+		// Arrange
+		string docs = File.ReadAllText(Path.Combine(RepositoryRoot.Find(), "factory/docs/workshop.md"));
+		const string start = "How often a Release goes out is the repository variable `RELEASE_CADENCE`";
+
+		// Act
+		string paragraph = Regex.Split(docs, @"\n\s*\n")
+			.Should().ContainSingle(text => text.StartsWith(start, StringComparison.Ordinal)).Subject;
+
+		// Assert
+		Regex.Replace(paragraph, @"\s+", " ").Should().Contain(
+			"After a merge, `/workshop` waits at most 15 minutes for the Release's blog pull request to merge, and skips "
+			+ "that wait when `RELEASE_CADENCE` is `milestone`, since no merge opens one there.");
+	}
+
+	// How a run of the release wait ended, and the calls its stand-ins got.
+	private sealed record ReleaseWait(
+		int ExitCode, string Printed, int Looks, string[] Sleeps, int[] Limits, string[] Refused)
+	{
+		public void ShouldHaveEnded(int exitCode, int looks, int sleeps)
+		{
+			Refused.Should().BeEmpty("each gh call is one the test answers, under timeout");
+			ExitCode.Should().Be(exitCode, $"the wait printed:\n{Printed}");
+			Looks.Should().Be(looks);
+			Sleeps.Should().Equal(Enumerable.Repeat("60", sleeps), "each look comes a minute after the one before");
+			Limits.Should().HaveCount(looks + 1, "the variable is read once, and each look is one call")
+				.And.OnlyContain(limit => limit >= 1 && limit <= 59, "a look takes a minute");
+		}
+	}
+
+	// Step 7.4.4, what follows a merge, up to step 8.
+	private static string ReleaseWaitStep(string skill)
+	{
+		return SkillText.Between(skill, "4. `MERGED`:", "### 8. Next");
+	}
+
+	// The one fenced bash block of step 7.4.4, as the skill's file has it.
+	private static string ReleaseWaitScript()
+	{
+		string skill = File.ReadAllText(Path.Combine(RepositoryRoot.Find(), ".claude/skills/workshop/SKILL.md"));
+		MatchCollection blocks = Regex.Matches(
+			ReleaseWaitStep(skill), @"^ *```bash\n(.*?)^ *```$", RegexOptions.Singleline | RegexOptions.Multiline);
+		blocks.Should().ContainSingle("step 7.4.4 has the wait as one fenced bash script");
+		return blocks[0].Groups[1].Value;
+	}
+
+	// The stand-ins: `sleep` and `timeout` note what they're asked, and `timeout` runs its command at once. `gh` refuses
+	// a call whose arguments aren't exactly one of the two, or that didn't come through `timeout`. A read that fails
+	// still prints its body on stdout, as `gh api` does for a 404.
+	private const string ReleaseWaitSetup = """
+		mkdir -p bin work home
+		touch looks sleeps limits refused
+		cat > bin/sleep <<'EOS'
+		#!/usr/bin/env bash
+		echo "$*" >> "$SCRATCH/sleeps"
+		EOS
+		cat > bin/timeout <<'EOS'
+		#!/usr/bin/env bash
+		echo "$1" >> "$SCRATCH/limits"
+		shift
+		THROUGH_TIMEOUT=1 exec "$@"
+		EOS
+		cat > bin/gh <<'EOS'
+		#!/usr/bin/env bash
+		refuse() { echo "$*" >> "$SCRATCH/refused"; exit 97; }
+		call=$(printf '[%s]' "$@")
+		[[ "${THROUGH_TIMEOUT:-}" == 1 ]] || refuse "without timeout: $call"
+		read -r variable merged <<< "$ROW"
+		error='{"message":"Not Found","status":"404"}'
+		case "$call" in
+		"[api][repos/acme/widgets/actions/variables/RELEASE_CADENCE][--jq][.value]")
+			case "$variable" in
+			unset) echo "$error"; echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
+			empty) echo ;;
+			spaces) echo "   " ;;
+			milestone-then-fails) echo milestone; exit 1 ;;
+			milestone-then-times-out) echo milestone; exit 124 ;;
+			*) echo "$variable" ;;
+			esac
+			;;
+		"[pr][list][--repo][acme/widgets][--state][merged][--search][Add release blog for PR #214 in:title]"\
+		"[--json][number][--jq][.[].number]")
+			echo look >> "$SCRATCH/looks"
+			look=$(wc -l < "$SCRATCH/looks")
+			if [[ "$merged" == *-after-a-failure ]] && ((look == 1)); then echo "$error"; exit 1; fi
+			[[ "$merged" == never ]] || ((look < ${merged%%-*})) || echo 215
+			;;
+		*) refuse "unknown: $call" ;;
+		esac
+		EOS
+		chmod +x bin/*
+		""";
+
+	// Runs the release wait in a folder of its own, after the merge of pull request 214.
+	private static async Task<ReleaseWait> RunReleaseWaitAsync(string script, string cadence, string merged)
+	{
+		string scratch = Directory.CreateTempSubdirectory("release-wait-test-").FullName;
+		string row = $"{cadence} {merged}";
+		try
+		{
+			(int setupExit, string setup, string setupError) = await RunBashAsync(ReleaseWaitSetup, scratch, scratch, row);
+			setupExit.Should().Be(0, $"the stand-ins should be set up:\n{setup}{setupError}");
+			string filled = script
+				.Replace("<pr>", "214", StringComparison.Ordinal)
+				.Replace("<repository>", "acme/widgets", StringComparison.Ordinal);
+
+			(int exitCode, string output, string error) = await RunBashAsync(
+				filled, Path.Combine(scratch, "work"), scratch, row, Path.Combine(scratch, "bin"));
+
+			return new ReleaseWait(
+				exitCode,
+				output + error,
+				Noted("looks").Length,
+				Noted("sleeps"),
+				[.. Noted("limits").Select(limit =>
+					int.Parse(limit, System.Globalization.CultureInfo.InvariantCulture))],
+				Noted("refused"));
+		}
+		finally
+		{
+			Directory.Delete(scratch, recursive: true);
+		}
+
+		string[] Noted(string file)
+		{
+			return File.ReadAllLines(Path.Combine(scratch, file));
+		}
+	}
 }
