@@ -88,6 +88,8 @@ public sealed record WorkshopConfig(
 	/// <summary>The paths a person sees: <see cref="UiPaths" />, or none when it's left out.</summary>
 	public IReadOnlyList<string> UiPathRules => UiPaths ?? [];
 
+	private const string IssueMustNameProblem = "gate.issueMustName needs a list of non-empty globs";
+
 	// The aliases the agent runner accepts for a model.
 	private static readonly string[] ModelAliases = ["haiku", "sonnet", "opus", "fable"];
 
@@ -128,19 +130,41 @@ public sealed record WorkshopConfig(
 		}
 
 		WorkshopConfig? config;
+		bool nullByIssue;
 		try
 		{
-			config = JsonSerializer.Deserialize(File.ReadAllText(path), WorkshopJson.Default.WorkshopConfig);
+			string json = File.ReadAllText(path);
+			config = JsonSerializer.Deserialize(json, WorkshopJson.Default.WorkshopConfig);
+			nullByIssue = HasNullIssueMustName(json);
 		}
 		catch (JsonException exception)
 		{
 			return Outcome<WorkshopConfig>.Fail("Config.Invalid", $"{path} isn't valid JSON: {exception.Message}");
 		}
 
-		string? problem = config is null ? "it's empty" : FindProblem(config);
+		string? problem = config is null ? "it's empty" : nullByIssue ? IssueMustNameProblem : FindProblem(config);
 		return problem is null && config is not null
 			? Outcome<WorkshopConfig>.Ok(config)
 			: Outcome<WorkshopConfig>.Fail("Config.Invalid", $"{path} is invalid: {problem}.");
+	}
+
+	// The loaded settings can't tell a null list from one left out, and a null read as none would keep nothing of the
+	// repository's own back.
+	private static bool HasNullIssueMustName(string json)
+	{
+		using JsonDocument document = JsonDocument.Parse(json);
+		return Member(Member(document.RootElement, "gate"), "issueMustName")?.ValueKind == JsonValueKind.Null;
+	}
+
+	// The member as the loader reads it: in any letter case, and the last of the ones that share the name.
+	private static JsonElement? Member(JsonElement? parent, string name)
+	{
+		return parent is { ValueKind: JsonValueKind.Object } members
+			? members.EnumerateObject()
+				.Where(member => member.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
+				.Select(member => (JsonElement?)member.Value)
+				.LastOrDefault()
+			: null;
 	}
 
 	private static string? FindProblem(WorkshopConfig config)
@@ -202,7 +226,7 @@ public sealed record WorkshopConfig(
 
 		if (config.Gate?.IssueMustName is { } byIssue && byIssue.Any(string.IsNullOrWhiteSpace))
 		{
-			return "gate.issueMustName needs a list of non-empty globs";
+			return IssueMustNameProblem;
 		}
 
 		if (config.ProtectedPaths is null)

@@ -138,8 +138,8 @@ and almost every change here touches the Gate, the agents or the Checks, which `
   (`humanPaths`) doesn't stop at Approve for a person either. An issue whose author has write access needn't name each
   protected file, since `gate.jobsMayAddFiles` is `true` here: a job adds the ones its work needs. It still has to name
   `.claude/settings.json`, `.claude/settings.local.json`, `personal/settings.json`, `factory/config.json`,
-  `factory/workshop.json` and any file under `.claude/hooks/` or `.github/hooks/`. A manual Job still merges only on a
-  person's go-ahead.
+  `factory/workshop.json` and any file under `.claude/hooks/`, `.github/hooks/` or `.github/workflows/`. A manual Job
+  still merges only on a person's go-ahead.
 - `manual-run` is for work a person chooses to write by hand, on a branch as below or with `/workshop manual <n>`.
 
 The Gate needs `mpaulosky/workshop` in the person's `WORKSHOP_TRUSTED_REPOSITORIES`, and a baseline test count recorded

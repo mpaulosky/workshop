@@ -10,6 +10,7 @@
 		"jobsMayAddFiles": true,
 		"issueMustName": [
 			".github/hooks/**",
+			".github/workflows/**",
 			"personal/settings.json",
 			"factory/config.json"
 		]

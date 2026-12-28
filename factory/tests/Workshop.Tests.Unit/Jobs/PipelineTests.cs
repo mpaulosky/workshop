@@ -3656,7 +3656,7 @@ public sealed class PipelineTests : IDisposable
 			_jobs.For(42).ReadJob().Value!.Stage.Should().Be(stopped ? JobStage.Intake : JobStage.Spec);
 		}
 
-		sut.CommentWarning.Should().Be(warning);
+		sut.CommentWarning.Should().Be(warning?.Replace("\n", Environment.NewLine, StringComparison.Ordinal));
 	}
 
 	[Theory]

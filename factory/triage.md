@@ -43,8 +43,8 @@ Followed by `/triage` and by the Workshop when it files an issue.
   always with the security reviewer, and the approver judge it. `gate.jobsMayAddFiles` is `true` here too, so an issue
   whose author has write access needn't name each protected file, whatever the rule above the marker says: a job adds
   the ones its work needs. It still has to name `.claude/settings.json`, `.claude/settings.local.json`,
-  `personal/settings.json`, `factory/config.json`, `factory/workshop.json` and any file under `.claude/hooks/` or
-  `.github/hooks/`.
+  `personal/settings.json`, `factory/config.json`, `factory/workshop.json` and any file under `.claude/hooks/`,
+  `.github/hooks/` or `.github/workflows/`.
 - **Queued by triage:** while the repository variable `TRIAGE_QUEUES` is `true`, `.github/workflows/triage.yml` adds
   `workshop` to a new issue it finds clean, after its blockers and its milestone. It's the only exception to the rule
   above the marker: in every other case a person decides to add it.
