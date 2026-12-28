@@ -15,6 +15,13 @@ namespace Workshop.Tests.Unit.Retros;
 
 public sealed class RetroCliTests : IDisposable
 {
+	private const string TooLow =
+		"The total is incomplete. An agent record is missing or can't be read, so the total may be too low.";
+
+	private const string UnpricedAndTooLow =
+		"The total is incomplete. Models with no price, counted as $0: nova-2. "
+		+ "An agent record is missing or can't be read, so the total may be too low.";
+
 	private static readonly DateTimeOffset s_start = new(2026, 12, 1, 9, 0, 0, TimeSpan.Zero);
 
 	private readonly TempDirectory _root = new();
@@ -539,6 +546,7 @@ public sealed class RetroCliTests : IDisposable
 	[InlineData("an empty list")]
 	[InlineData("no list")]
 	[InlineData("a manual job's model")]
+	[InlineData("a manual job's cost that may be too low")]
 	public async Task RunAsync_NoUnpricedModelInTheTotal_DoesntSayItsIncomplete(string scenario)
 	{
 		// Arrange
@@ -554,6 +562,12 @@ public sealed class RetroCliTests : IDisposable
 			_jobs.For(2).WriteJob(_jobs.For(2).ReadJob().Value! with { Track = JobTrack.Manual });
 			Unpriced(2, "nova-2");
 		}
+		else if (scenario == "a manual job's cost that may be too low")
+		{
+			Job(2, "fix", (JobStage.Intake, JobStage.Spec, null));
+			_jobs.For(2).WriteJob(_jobs.For(2).ReadJob().Value! with { Track = JobTrack.Manual });
+			MayBeTooLow(2);
+		}
 
 		// Act
 		int exitCode = await _cli.RunAsync([], TestContext.Current.CancellationToken);
@@ -564,11 +578,73 @@ public sealed class RetroCliTests : IDisposable
 			.And.NotContain("incomplete").And.NotContain("no price");
 	}
 
+	// Each cost is one job's $1.25: "marked" when it may be too low.
+	[Theory]
+	[InlineData(TooLow, "marked")]
+	[InlineData(TooLow, "marked", "unmarked")]
+	[InlineData(TooLow, "unmarked", "marked")]
+	[InlineData(TooLow, "marked", "marked")]
+	[InlineData(UnpricedAndTooLow, "marked, with nova-2")]
+	[InlineData(UnpricedAndTooLow, "with nova-2", "marked")]
+	[InlineData(TooLow, "marked, with no unpriced list")]
+	public async Task RunAsync_JobsWhoseCostMayBeTooLow_SaysTheTotalIsIncomplete(string sentence, params string[] costs)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(costs);
+		for (int index = 0; index < costs.Length; index++)
+		{
+			int issue = index + 1;
+			Job(issue, "feature", (JobStage.Intake, JobStage.Spec, null));
+			switch (costs[index])
+			{
+				case "marked":
+					MayBeTooLow(issue);
+					break;
+				case "unmarked":
+					Unpriced(issue);
+					break;
+				case "with nova-2":
+					Unpriced(issue, "nova-2");
+					break;
+				case "marked, with nova-2":
+					MayBeTooLow(issue, "nova-2");
+					break;
+				case "marked, with no unpriced list":
+					WriteAnswer(
+						issue, "cost.json", """{ "issue": 1, "totalUsd": 1.25, "runs": [], "mayBeTooLow": true }""");
+					break;
+				default:
+					throw new ArgumentOutOfRangeException(nameof(costs), costs[index], "No such cost.");
+			}
+		}
+
+		// Act
+		int exitCode = await _cli.RunAsync([], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		string[] lines = _output.ToString().ReplaceLineEndings("\n").Split('\n');
+		int total = Array.IndexOf(
+			lines,
+			costs.Length == 1 ? "$1.25 over the 1 job with a cost.json." : "$2.50 over the 2 jobs with a cost.json.");
+		total.Should().BePositive();
+		lines[total + 1].Should().Be(sentence);
+		lines.Skip(total + 2).First(line => line.Length > 0).Should().Be("### By role");
+		lines.Where(line => line.Contains("incomplete", StringComparison.Ordinal)).Should().ContainSingle();
+	}
+
 	// Saves a cost of $1.25 for the job, whose runs used these models with no price.
 	private void Unpriced(int issue, params string[] models)
 	{
 		_jobs.For(issue).WriteCost(new JobCost(
 			issue, 1.25m, [new AgentRunCost("agent", $"#{issue} builder", 0, 0, 1.25m)], models));
+	}
+
+	// The same, for a cost that an agent record may be missing from.
+	private void MayBeTooLow(int issue, params string[] models)
+	{
+		Unpriced(issue, models);
+		_jobs.For(issue).WriteCost(_jobs.For(issue).ReadCost().Value! with { MayBeTooLow = true });
 	}
 
 	private string[] Lines()
