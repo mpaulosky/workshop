@@ -1068,7 +1068,8 @@ public sealed partial class Gate(
 		}
 
 		string place = Path.Combine(worktree, "TestResults");
-		string copy = Path.Combine(Path.GetDirectoryName(worktree)!, $"workshop-results-{Guid.NewGuid():N}");
+		string id = RandomNumberGenerator.GetHexString(32, lowercase: true);
+		string copy = Path.Combine(Path.GetDirectoryName(worktree)!, $"workshop-results-{id}");
 		try
 		{
 			string reportPath = Path.Combine(results.FullName, "coverage", "Cobertura.xml");
