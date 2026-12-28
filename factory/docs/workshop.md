@@ -910,7 +910,9 @@ released, the `next-milestone` job opens the next patch milestone, named from th
 takes its issue's milestone, so such a repository sets `queue.requireMilestone` in `factory/config.json`, and `job.cs
 next` leaves an issue without one in the queue until a person gives it one. The check is its own workflow,
 `milestone.yml`, rerun when the milestone or title changes, so CI runs once per push: opening a pull request with its
-milestone would otherwise start CI twice, and the run the other cancelled could stand as its check.
+milestone would otherwise start CI twice, and the run the other cancelled could stand as its check. After a merge,
+`/workshop` waits at most 15 minutes for the Release's blog pull request to merge, and skips that wait when
+`RELEASE_CADENCE` is `milestone`, since no merge opens one there.
 
 At each Release, a person runs `retro.cs` and reads `## Follow-ups by file`, the number of jobs whose follow-ups name
 each file. From those counts the person decides which files join or leave the list of files jobs keep coming back to. No
