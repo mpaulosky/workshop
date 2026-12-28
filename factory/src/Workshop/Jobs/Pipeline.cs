@@ -833,7 +833,8 @@ public sealed class Pipeline(
 		{
 			Warn(
 				next,
-				"its author's write access couldn't be read, so the Gate has to ask again before this job adds a protected file",
+				"its author's write access couldn't be read, so the Gate has to ask again before this job adds a "
+				+ "protected file",
 				unreadAuthor);
 		}
 
