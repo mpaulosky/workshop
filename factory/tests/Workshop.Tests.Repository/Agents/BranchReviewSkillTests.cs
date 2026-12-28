@@ -889,7 +889,8 @@ public sealed class BranchReviewSkillTests
 
 	// Each setting that names a program for a remote, planted in a checkout, with the plain git command its control
 	// runs; the last rows plant all of them, in the main checkout, in a linked worktree, whose `.git` is a file, and with
-	// a `CDPATH` that names a folder with the same folders in it. Each pull row plants `fetch.all` and a second remote too.
+	// a `CDPATH` that names a folder with the same folders in it. Each pull row plants `fetch.all` and a second remote
+	// too.
 	public static TheoryData<string, string, string> RemoteProgramRows()
 	{
 		TheoryData<string, string, string> rows = [];
@@ -1131,7 +1132,8 @@ public sealed class BranchReviewSkillTests
 			setupExit.Should().Be(0, $"the scratch checkouts should be set up:\n{setupError}");
 
 			// Act
-			await RunBashAsync($"{environment}cd \"$SCRATCH/control\" && git {(row == "own-uploadpack" ? TrustedAddress : Fetch)}", scratch, row);
+			string plain = row == "own-uploadpack" ? TrustedAddress : Fetch;
+			await RunBashAsync($"{environment}cd \"$SCRATCH/control\" && git {plain}", scratch, row);
 			File.Delete(Path.Combine(scratch, "person.ran"));
 			File.Delete(Path.Combine(scratch, "second.ran"));
 			string askedPath = Path.Combine(scratch, "asked");
@@ -1275,7 +1277,8 @@ public sealed class BranchReviewSkillTests
 				ssh* | all* | own-ssh* | own-variant | own-protocol | own-redirects)
 					git config remote.origin.url "ssh://far.invalid$remote" ;;
 				own-git-proxy) git config remote.origin.url git://far.invalid/trusted/remote.git ;;
-				credential* | own-credential* | own-header | own-askpass) git config remote.origin.url "${web}trusted/remote.git" ;;
+				credential* | own-credential* | own-header | own-askpass)
+					git config remote.origin.url "${web}trusted/remote.git" ;;
 				origin-url) git config remote.origin.url "$SCRATCH/evil.git" ;;
 				origin-refspec) git config remote.origin.fetch +refs/heads/main:refs/remotes/origin/evil ;;
 				branch-remote) git config branch.main.remote "$SCRATCH/evil.git"
@@ -1300,7 +1303,8 @@ public sealed class BranchReviewSkillTests
 				credential-url | own-credential-url) git config "credential.$web.helper" "$program" ;;
 				credential | own-credential* | own-header) git config credential.helper "$program" ;;
 				uploadpack) git config remote.origin.uploadpack "$program" ;;
-				address-uploadpack | own-uploadpack) git config remote.https://github.com/trusted/remote.git.uploadpack "$program" ;;
+				address-uploadpack | own-uploadpack)
+					git config remote.https://github.com/trusted/remote.git.uploadpack "$program" ;;
 				address-url) git config remote.https://github.com/trusted/remote.git.url "ext::$program" ;;
 				insteadof-github) git config "url.ext::$program .insteadOf" https://github.com/
 					git config --add "url.ext::$program .insteadOf" https://github.com/trusted/ ;;
@@ -1532,7 +1536,10 @@ public sealed class BranchReviewSkillTests
 			}
 
 			$"{exit}|{output}|{error}".Should().Be("2||NO WORKTREE\n");
-			string[] others = [.. calls.Where(call => !call.EndsWith(" rev-parse --show-toplevel", StringComparison.Ordinal))];
+			string[] others =
+			[
+				.. calls.Where(call => !call.EndsWith(" rev-parse --show-toplevel", StringComparison.Ordinal)),
+			];
 			others.Should().HaveCount(
 				worktree.Length > 0 ? 1 : 0, "git is asked nothing else but the git dir of a sound `.git` folder");
 			others.Where(call => !call.EndsWith(" rev-parse --absolute-git-dir", StringComparison.Ordinal))
@@ -2189,8 +2196,8 @@ public sealed class BranchReviewSkillTests
 		return rows;
 	}
 
-	// An include can hold for the new worktree's git dir alone, so no listing in the checkout shows the filter or the hook
-	// it brings in there: an add stops at one a job's commands can write, and at none of the person's own.
+	// An include can hold for the new worktree's git dir alone, so no listing in the checkout shows the filter or the
+	// hook it brings in there: an add stops at one a job's commands can write, and at none of the person's own.
 	[Theory]
 	[MemberData(nameof(IncludeRows))]
 	public async Task SafeGitCommand_WorktreeAddWithAnInclude_RefusesOnlyTheCheckoutsOwn(
