@@ -3731,6 +3731,29 @@ public sealed class PipelineTests : IDisposable
 		(await SavedJobAsync()).Should().Contain("accepted").And.NotContainEquivalentOf("authorCanWrite");
 	}
 
+	// Listed files have GitHub asked about the author whatever the setting. The mark is only for a repository whose jobs
+	// may add files, so it's left out though the author can write.
+	[Theory]
+	[InlineData(false)]
+	[InlineData(null)]
+	public async Task MoveAsync_ToSpecWithListedFilesAndJobsMayAddFilesOff_RecordsTheFilesWithoutTheMark(bool? mayAdd)
+	{
+		// Arrange
+		AtIntake(TwoListedFiles);
+		Author(Outcome<IssueAuthor>.Ok(new IssueAuthor("octo-cat", "admin")));
+
+		// Act
+		Outcome<Job> moved = await Adding(mayAdd).MoveAsync(
+			42, JobStage.Spec, "accepted", TestContext.Current.CancellationToken);
+
+		// Assert
+		moved.ErrorCode.Should().BeNull(moved.Message);
+		Job saved = _jobs.For(42).ReadJob().Value!;
+		saved.Stage.Should().Be(JobStage.Spec);
+		saved.History[^1].ProtectedFiles.Should().BeEquivalentTo(".github/workflows/ci.yml", "global.json");
+		(await SavedJobAsync()).Should().Contain("accepted").And.NotContainEquivalentOf("authorCanWrite");
+	}
+
 	[Fact]
 	public async Task MoveAsync_ToSpecWithAnUnreadableIntakeWhereJobsMayAddFiles_IsRefused()
 	{
