@@ -548,6 +548,77 @@ public sealed class ChecksScriptTests : IDisposable
 		locale.Should().Be("C\n");
 	}
 
+	[Theory]
+	[InlineData("abcdef")]
+	[InlineData("ABCDEF")]
+	[InlineData("012345")]
+	public async Task Checks_OldEmptySixCharacterFolder_IsKept(string name)
+	{
+		// Arrange
+		await EmptyTreeAsync();
+		string folder = Path.Combine(Temporary, name);
+		await OldEmptyFolderAsync(folder);
+		string swept = Path.Combine(Temporary, "CodeCoverage.swept");
+		await ItemAsync(swept, "file", Old);
+
+		// Act
+		(int exitCode, string output) = await ChecksAsync();
+
+		// Assert
+		exitCode.Should().Be(0, output);
+		File.Exists(swept).Should().BeFalse();
+		Directory.Exists(folder).Should().BeTrue();
+		WarningsIn(output).Should().BeEmpty();
+	}
+
+	[Fact]
+	public async Task Checks_OldEmptySixCharacterFolderInTheCacheFolder_IsKept()
+	{
+		// Arrange
+		await EmptyTreeAsync();
+		string home = Path.Combine(_scratch.Path, "home");
+		string folder = Path.Combine(home, ".cache", "abcdef");
+		string swept = Path.Combine(home, ".cache", "workshop-run.abc");
+		await OldEmptyFolderAsync(folder);
+		await ItemAsync(swept, "folder", Old);
+
+		// Act
+		(int exitCode, string output) = await ChecksAsync(home: home);
+
+		// Assert
+		exitCode.Should().Be(0, output);
+		Directory.Exists(swept).Should().BeFalse();
+		Directory.Exists(folder).Should().BeTrue();
+	}
+
+	[Theory]
+	[InlineData("checks.sh")]
+	[InlineData("CLAUDE.md")]
+	public async Task Documents_FoldersDotnetBuildLeaves_SayOnceWhatTheRunDoes(string document)
+	{
+		// Arrange
+		const string Sentence = "Each dotnet build leaves an empty folder in its temporary folder, so a run's builds "
+			+ "share one folder of the run's own, which goes with all it holds after the last build, or as the run ends "
+			+ "if that comes first.";
+		bool script = document == "checks.sh";
+
+		// Act
+		string[] lines = await File.ReadAllLinesAsync(
+			Path.Combine(_copy, "factory", document), TestContext.Current.CancellationToken);
+
+		// Assert: a word broken after its hyphen still counts.
+		string described = OnOneLine(script ? lines.TakeWhile(line => line != "set -euo pipefail") : lines);
+		Regex.Count(described, Regex.Escape(Sentence)).Should().Be(1);
+		OnOneLine(lines).Should().NotMatchRegex(
+			"(?i)six- ?character|six characters|6- ?character|six ASCII|six letters");
+
+		string OnOneLine(IEnumerable<string> text)
+		{
+			IEnumerable<string> words = script ? text.Select(line => Regex.Replace(line, @"^\s*#+", "")) : text;
+			return Regex.Replace(string.Join(' ', words), @"\s+", " ");
+		}
+	}
+
 	[Fact]
 	public async Task Script_TemporaryFolder_IsTmpdirOrTmpForBoth()
 	{
@@ -1432,6 +1503,12 @@ public sealed class ChecksScriptTests : IDisposable
 		await AgeAsync(path, minutes);
 	}
 
+	private static async Task OldEmptyFolderAsync(string path)
+	{
+		Directory.CreateDirectory(path);
+		await AgeAsync(path, Old);
+	}
+
 	private static async Task<bool> HoldsAsync(string path, string type)
 	{
 		string file = type == "folder" ? Path.Combine(path, "file") : path;
@@ -1840,7 +1917,7 @@ public sealed class ChecksScriptTests : IDisposable
 	}
 
 	private Task<(int ExitCode, string Output)> ChecksAsync(
-		string? tree = null, string? temporary = null, string? locale = null)
+		string? tree = null, string? temporary = null, string? locale = null, string? home = null)
 	{
 		tree ??= Tree;
 		Directory.CreateDirectory(Temporary);
@@ -1848,6 +1925,11 @@ public sealed class ChecksScriptTests : IDisposable
 		if (locale is not null)
 		{
 			environment["LC_ALL"] = locale;
+		}
+
+		if (home is not null)
+		{
+			environment["HOME"] = home;
 		}
 
 		if (Directory.Exists(StandIns))
