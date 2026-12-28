@@ -3541,8 +3541,8 @@ public sealed class PipelineTests : IDisposable
 		(found.Value?.GoAhead).Should().Be(code is null ? GoAheadHead : null);
 	}
 
-	// Where a job may add protected files, whether its issue's author can write is asked though intake lists none: the
-	// Gate goes by the answer this move saves.
+	// Where a job may add protected files, whether its issue's author can write is asked though intake lists none. The
+	// answer this move saves is only a record: the Gate asks again.
 	[Theory]
 	[InlineData(null, "admin")]
 	[InlineData(null, "write")]
@@ -3597,23 +3597,31 @@ public sealed class PipelineTests : IDisposable
 		await _issues.Received(1).ReadAuthorAsync(42, Arg.Any<CancellationToken>());
 	}
 
-	// No later move asks GitHub again, so the person hears now that a failed call left the job unmarked. An author who
-	// can't write is no failure, and a move that isn't saved leaves nothing to warn of.
+	// The Gate asks again before the job adds a file, and the person hears now that GitHub couldn't be asked. An author
+	// who can't write is no failure, a move that isn't saved leaves nothing to warn of, and a cancel is no failed call:
+	// it's thrown on, and nothing moves.
 	[Theory]
-	[InlineData(null, false,
-		"Job 42 is at Spec, but its author's write access couldn't be read, so this job can add no protected file: "
-		+ "GitHub.Failed: gh: Bad credentials (HTTP 401)")]
-	[InlineData("read", false, null)]
-	[InlineData("write", false, null)]
-	[InlineData(null, true, null)]
+	[InlineData(null, "answers",
+		"Job 42 is at Spec, but its author's write access couldn't be read, so the Gate has to ask again before this job "
+		+ "adds a protected file: GitHub.Failed: gh: Bad credentials (HTTP 401)")]
+	[InlineData("read", "answers", null)]
+	[InlineData("write", "answers", null)]
+	[InlineData(null, "answers after a person stopped the job", null)]
+	[InlineData(null, "is cancelled", null)]
 	public async Task MoveAsync_ToSpecWhereJobsMayAddFilesAndTheAuthorCantBeRead_WarnsOfIt(
-		string? permission, bool stopped, string? warning)
+		string? permission, string lookup, string? warning)
 	{
 		// Arrange
 		AtIntake("""{ "kind": "change" }""");
 		Author(AnswerOf(permission));
 		Pipeline sut = Adding();
-		if (stopped)
+		bool stopped = lookup == "answers after a person stopped the job";
+		if (lookup == "is cancelled")
+		{
+			_issues.ReadAuthorAsync(42, Arg.Any<CancellationToken>())
+				.Returns(Task.FromException<Outcome<IssueAuthor>>(new OperationCanceledException()));
+		}
+		else if (stopped)
 		{
 			_issues.ReadAuthorAsync(42, Arg.Any<CancellationToken>()).Returns(_ =>
 			{
@@ -3624,11 +3632,20 @@ public sealed class PipelineTests : IDisposable
 		}
 
 		// Act
-		Outcome<Job> moved = await sut.MoveAsync(
+		Task<Outcome<Job>> moving = sut.MoveAsync(
 			42, JobStage.Spec, "accepted", TestContext.Current.CancellationToken);
 
 		// Assert
-		moved.ErrorCode.Should().Be(stopped ? "Job.Stopped" : null);
+		if (lookup == "is cancelled")
+		{
+			await Assert.ThrowsAnyAsync<OperationCanceledException>(() => moving);
+			_jobs.For(42).ReadJob().Value!.Stage.Should().Be(JobStage.Intake);
+		}
+		else
+		{
+			(await moving).ErrorCode.Should().Be(stopped ? "Job.Stopped" : null);
+		}
+
 		sut.CommentWarning.Should().Be(warning);
 	}
 

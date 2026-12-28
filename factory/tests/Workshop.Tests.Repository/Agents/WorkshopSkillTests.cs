@@ -11549,8 +11549,14 @@ public sealed class WorkshopSkillTests
 
 		// Act
 		string gate = SkillText.Between(skill, "### 5. Gate and push", "### 6. Review");
+		string held = SkillText.Between(
+			skill, "8. When `gate.json` has `held`,", "9. Otherwise `job.cs move <n> approve`.");
 
 		// Assert
+		held.Should().Contain(
+			"Write each protected path in that comment as a code span too, on one line, with every line break in it written "
+			+ "as a space, fenced the same way, its space beside a leading or trailing backtick included: the job may have "
+			+ "chosen the file's name.");
 		gate.Should().Contain(
 			"After a run that passed and wasn't held, when `gate.json`'s `addedFiles` names any and you haven't commented "
 			+ "that same list on the issue yet, comment it: `This job also changes protected files the issue doesn't name: "
@@ -11573,8 +11579,9 @@ public sealed class WorkshopSkillTests
 		"3. `FAIL`:", "4. `PASS` then `PUSHED`:",
 		"Where `gate.jobsMayAddFiles` is `true`, `Gate.ProtectedPath` names only a file that still needs the issue to name "
 		+ "it (`.claude/settings.json`, `.claude/settings.local.json`, `.claude/hooks/**`, `factory/workshop.json` and the "
-		+ "paths `gate.issueMustName` lists), a file the Workshop owns, each in any letter case, a file of a job whose "
-		+ "author's write access wasn't recorded, any the issue doesn't name while the main checkout's "
+		+ "paths `gate.issueMustName` lists), a file the Workshop owns, each also in another letter case, under a "
+		+ "look-alike name or as an entry in the place of a folder above it, a file of a job whose author's write access "
+		+ "GitHub didn't confirm, any the issue doesn't name while the main checkout's "
 		+ "`factory/config.json` isn't the one GitHub's `main` holds, or any at all while its `factory/workshop.json` "
 		+ "isn't.")]
 	[InlineData(
