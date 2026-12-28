@@ -429,6 +429,41 @@ public sealed class ProcessDocsTests
 			+ "changes that rule in `.claude/skills/workshop/SKILL.md` too.");
 	}
 
+	// The sentence after the passage is asserted too, so one added between them fails.
+	[Fact]
+	public void FactoryClaude_RetroNote_SaysWhatFollowUpsByFileCounts()
+	{
+		// Arrange
+		string text = Raw(EngineNotes);
+
+		// Act
+		string note = Bullet(text, "- `retro.cs ");
+
+		// Assert
+		note.Should().EndWith(
+			". Under `## Follow-ups by file` it lists, for each file git tracks, the number of jobs, manual ones "
+			+ "included, whose last approval approves and has a follow-up that names it, by its full path or by a file "
+			+ "name only one file has. A job counts once per file. The files are listed through `WorktreeGit`, and a "
+			+ "listing that fails is said there instead of a count. It only reads; an answer it can't read is listed "
+			+ "under \"Not counted\".");
+	}
+
+	[Fact]
+	public void WorkshopDoc_ReleaseStep_SaysAPersonDecidesTheListFromTheCounts()
+	{
+		// Arrange
+		string text = Raw(WorkshopDoc);
+
+		// Act
+		string step = Bullet(text, "At each Release, a person runs `retro.cs` ");
+
+		// Assert
+		step.Should().Be(
+			"At each Release, a person runs `retro.cs` and reads `## Follow-ups by file`, the number of jobs whose "
+			+ "follow-ups name each file. From those counts the person decides which files join or leave the list of "
+			+ "files jobs keep coming back to. No script changes that list.");
+	}
+
 	[Theory]
 	[InlineData(
 		"seed/CLAUDE.md",
