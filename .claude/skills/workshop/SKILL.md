@@ -362,8 +362,6 @@ The request: $ARGUMENTS
       [[ ${1} == pull ]] || exit 0
       off "url.$own/git.insteadOf" "$own/git"
       off protocol.file.allow always
-      off fetch.prune false
-      off fetch.pruneTags false
       off fetch.bundleURI ''
       export GIT_CONFIG_COUNT=$count
       options=()
