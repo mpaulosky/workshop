@@ -90,6 +90,9 @@ A person's word, given at one head of a Job's branch, that the escalated Job may
 _Avoid_: Approval (what the approver answers at Approve), sign-off
 
 **Protected path**:
-A path that `protectedPaths` in `factory/config.json` matches. A Job the Workshop builds changes one only when its issue
-names the file and the issue's author has write access.
+A path that `protectedPaths` in `factory/config.json` matches. Where `gate.jobsMayAddFiles` there is `false` or left
+out, a Job the Workshop builds changes one only when its issue names the file and the issue's author has write access.
+Where it's `true`, the author still needs write access, but the issue has to name only `.claude/settings.json`,
+`.claude/settings.local.json`, `factory/workshop.json`, and any path that `.claude/hooks/**` or `gate.issueMustName`
+matches.
 _Avoid_: Locked file, restricted path

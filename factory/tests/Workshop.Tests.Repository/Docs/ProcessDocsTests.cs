@@ -309,7 +309,8 @@ public sealed class ProcessDocsTests
 	}
 
 	// Gate and Round are compared whole in both files, since the glossary must give them as seed/CONTEXT.md does. The
-	// seed's other terms start with the seed's whole definition, read from the seed, and may go on after it.
+	// seed's other terms start with the seed's whole definition, read from the seed, and may go on after it. "Protected
+	// path" is compared whole too, in the glossary only, since the seed doesn't define it.
 	[Theory]
 	[InlineData("Workshop", "The software factory in `factory/` that builds the app: how work moves from an issue to a "
 		+ "merged change, and the checks and agents that do it.", false)]
@@ -340,8 +341,11 @@ public sealed class ProcessDocsTests
 		+ "person asked for in their own words, kept as a comment on the standing `Follow-ups` issue.", false)]
 	[InlineData("Go-ahead", "A person's word, given at one head of a Job's branch, that the escalated Job may go on to "
 		+ "its push or its merge.", false)]
-	[InlineData("Protected path", "A path that `protectedPaths` in `factory/config.json` matches. A Job the Workshop "
-		+ "builds changes one only when its issue names the file and the issue's author has write access.", false)]
+	[InlineData("Protected path", "A path that `protectedPaths` in `factory/config.json` matches. Where "
+		+ "`gate.jobsMayAddFiles` there is `false` or left out, a Job the Workshop builds changes one only when its issue "
+		+ "names the file and the issue's author has write access. Where it's `true`, the author still needs write access, "
+		+ "but the issue has to name only `.claude/settings.json`, `.claude/settings.local.json`, `factory/workshop.json`, "
+		+ "and any path that `.claude/hooks/**` or `gate.issueMustName` matches.", true)]
 	public void Glossary_WorkshopTerms_DefinesEachOnce(string term, string expected, bool whole)
 	{
 		// Arrange
@@ -355,6 +359,11 @@ public sealed class ProcessDocsTests
 
 		// Assert
 		definition.Should().StartWith(expected);
+		if (whole)
+		{
+			definition.Should().Be(expected);
+		}
+
 		seedTerms.Should().Equal(_seedTerms);
 		if (_seedTerms.Contains(term))
 		{
@@ -364,7 +373,6 @@ public sealed class ProcessDocsTests
 			if (whole)
 			{
 				seeded.Should().Be(expected);
-				definition.Should().Be(expected);
 			}
 		}
 
