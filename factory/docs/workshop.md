@@ -407,7 +407,7 @@ set -euo pipefail
 pnpm install --frozen-lockfile
 
 # Lint: Markdown, HTML, YAML, workflows, shell scripts
-git ls-files -z '*.md' | sed -z 's|^|:./|' | xargs -0 pnpm exec markdownlint-cli2
+pnpm exec markdownlint-cli2 "**/*.md"
 git ls-files -z '*.html' | sed -z 's|^|./|' | xargs -0 pnpm exec html-validate
 yamllint -c .yamllint.yml .
 actionlint
