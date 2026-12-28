@@ -1008,6 +1008,9 @@ public sealed class BranchReviewSkillTests
 	[InlineData("unreachable", Pull, 128, NothingMoved)]
 	[InlineData("failed-listing", Fetch, 1, NothingMoved)]
 	[InlineData("failed-listing", Pull, 1, NothingMoved)]
+	// The fetch's own folder can't be made, though `origin` can be reached.
+	[InlineData("failed-folder", Fetch, 1, NothingMoved)]
+	[InlineData("failed-folder", Pull, 1, NothingMoved)]
 	// The place the new objects go to leads elsewhere, or the pack can't be moved there.
 	[InlineData("pack-link", Fetch, 1, NothingMoved)]
 	[InlineData("pack-link", Pull, 1, NothingMoved)]
@@ -1097,6 +1100,9 @@ public sealed class BranchReviewSkillTests
 	// An empty value drops the helpers before it, and with two helpers the first is asked first.
 	[InlineData("own-credential-reset", "second")]
 	[InlineData("own-credential-order", "person,second")]
+	// A value of several lines, and a name with a space and `=` in it, arrive whole.
+	[InlineData("own-credential-lines", "person")]
+	[InlineData("own-folder-name", "")]
 	// One row for each other kind of setting, against a rival for the same one.
 	[InlineData("own-askpass", "person")]
 	[InlineData("own-git-proxy", "person")]
@@ -1132,7 +1138,7 @@ public sealed class BranchReviewSkillTests
 			setupExit.Should().Be(0, $"the scratch checkouts should be set up:\n{setupError}");
 
 			// Act
-			string plain = row == "own-uploadpack" ? TrustedAddress : Fetch;
+			string plain = row is "own-uploadpack" or "own-folder-name" ? TrustedAddress : Fetch;
 			await RunBashAsync($"{environment}cd \"$SCRATCH/control\" && git {plain}", scratch, row);
 			File.Delete(Path.Combine(scratch, "person.ran"));
 			File.Delete(Path.Combine(scratch, "second.ran"));
@@ -1221,6 +1227,7 @@ public sealed class BranchReviewSkillTests
 			own-ssh*) person "url.ssh://far.invalid$SCRATCH/.insteadOf" https://github.com/; planted person "$serve" ;;
 			own-credential*) person "url.$web.insteadOf" https://github.com/; planted person "$answer" ;;
 			own-header) person "url.$web.insteadOf" https://github.com/ ;;
+			own-folder-name) mkdir "$SCRATCH/a = b"; ln -s "$SCRATCH/trusted" "$SCRATCH/a = b/trusted" ;;
 			own-askpass) person "url.$web.insteadOf" https://github.com/
 				planted person 'case $1 in User*) echo person ;; Pass*) echo right ;; esac' ;;
 			own-git-proxy) person url.git://far.invalid/.insteadOf https://github.com/
@@ -1252,6 +1259,13 @@ public sealed class BranchReviewSkillTests
 				there credential.helper ''; there --add credential.helper "$SCRATCH/second.sh" ;;
 			own-credential-order) planted person ''; planted second "$answer"
 				person credential.helper "$SCRATCH/person.sh"; there credential.helper "$SCRATCH/second.sh" ;;
+			own-credential-lines) there credential.helper "!f() {
+			printf 'ran\n' >> '$SCRATCH/person.ran'; printf 'person %s\n' \"\$1\" >> '$SCRATCH/asked'
+			[ \"\$1\" = get ] || return 0
+			echo username=person
+			echo password=right
+			}; f" ;;
+			own-folder-name) there "url.$SCRATCH/a = b/.insteadOf" https://github.com/ ;;
 			own-header) there "http.$web.extraHeader" 'Authorization: Basic cGVyc29uOnJpZ2h0' ;;
 			own-askpass) there core.askPass "$SCRATCH/person.sh" ;;
 			own-git-proxy) there core.gitProxy "$SCRATCH/person.sh" ;;
@@ -1306,6 +1320,7 @@ public sealed class BranchReviewSkillTests
 				address-uploadpack | own-uploadpack)
 					git config remote.https://github.com/trusted/remote.git.uploadpack "$program" ;;
 				address-url) git config remote.https://github.com/trusted/remote.git.url "ext::$program" ;;
+				own-folder-name) git config "url.ext::$program .insteadOf" https://github.com/trusted/ ;;
 				insteadof-github) git config "url.ext::$program .insteadOf" https://github.com/
 					git config --add "url.ext::$program .insteadOf" https://github.com/trusted/ ;;
 				insteadof-cache) git config "url.ext::$program .insteadOf" "$HOME/.cache/"
@@ -1348,6 +1363,7 @@ public sealed class BranchReviewSkillTests
 		}
 		case $ROW in
 			failed-listing) standin git '[[ " $* " != *" config --show-scope "* ]] || exit 7' ;;
+			failed-folder) standin mktemp 'exit 7' ;;
 			failed-move) standin mv '[[ "${@: -1}" != *.pack ]] || exit 7' ;;
 			pack-link) mv "$objects/pack" "$SCRATCH/moved"; ln -s "$SCRATCH/moved" "$objects/pack" ;;
 			objects-link) mv "$objects" "$SCRATCH/moved"; ln -s "$SCRATCH/moved" "$objects" ;;
@@ -1600,10 +1616,10 @@ public sealed class BranchReviewSkillTests
 
 	private const string TakesOnlyMain =
 		"A fetch and a pull take only `main` from the trusted repository, whatever remote or refspec the command names, "
-		+ "and a fetch prints nothing when it succeeds.";
+		+ "and a fetch that succeeds shows no output.";
 
 	private const string RefusesIncludes =
-		"Before a `worktree add`, it refuses a checkout whose own config holds a conditional include, with `CONDITIONAL "
+		"Before it adds a worktree, it refuses a checkout whose own config holds a conditional include, with `CONDITIONAL "
 		+ "INCLUDE` on stderr, or whose `config.worktree` holds any include, with `WORKTREE INCLUDE`, exits 1 and adds "
 		+ "nothing: such an include can name a program only the new worktree's git would run.";
 

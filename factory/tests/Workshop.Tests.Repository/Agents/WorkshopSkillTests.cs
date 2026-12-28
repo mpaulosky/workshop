@@ -8792,6 +8792,11 @@ public sealed class WorkshopSkillTests
 		{ "gpg.program count", "commit", 0, "person", SignedCommitBy("person") },
 		{ "gpg.program system", "commit", 0, "person", SignedCommitBy("person") },
 		{ "gpg.program gitdir", "commit", 0, "person", SignedCommitBy("person") },
+		// One setting under git's two names for it, the person's under one and the checkout's under the other.
+		{ "gpg.openpgp.program crossed", "commit", 0, "person", SignedCommitBy("person") },
+		{ "gpg.program crossed", "commit", 0, "person", SignedCommitBy("person") },
+		// The person wrote their signer twice, and the last one counts.
+		{ "gpg.program twice", "commit", 0, "person", SignedCommitBy("person") },
 		// The person's own command names the key, and their signer signs with that one.
 		{ "gpg.ssh.defaultKeyCommand own", "commit", 0, "person,keyer", SignedCommitBy("ssh-ed25519 keyer") },
 		{ "gpg.program default", "commit", 0, "gpg", SignedCommitBy("gpg") },
@@ -8893,6 +8898,11 @@ public sealed class WorkshopSkillTests
 				ran.Split(',', StringSplitOptions.RemoveEmptyEntries),
 				"only the person's program runs, or git's default when they name none");
 			Regex.Replace(read, "[0-9a-f]{40}", "<id>").Should().Be(end);
+			if (command is "log" or "pull")
+			{
+				(await File.ReadAllTextAsync(Path.Combine(scratch, "person.ran"), TestContext.Current.CancellationToken))
+					.Should().Contain("--verify", "the person's program is asked to check the signature");
+			}
 		}
 		finally
 		{
@@ -8900,7 +8910,7 @@ public sealed class WorkshopSkillTests
 		}
 	}
 
-	private static readonly string[] SigningStandIns = ["person", "keyer", "gpg", "gpgsm", "ssh-keygen"];
+	private static readonly string[] SigningStandIns = ["person", "first", "keyer", "gpg", "gpgsm", "ssh-keygen"];
 
 	private const string SigningSetup = """
 		# Builds the trusted repository, the person's config and, twice, a checkout with a manual Job's linked worktree:
@@ -8911,7 +8921,7 @@ public sealed class WorkshopSkillTests
 		signer() { # <file> <name>: a program that notes that it ran and signs, or vouches for a signature, as <name>
 			cat > "$1" <<STANDIN
 		#!/bin/bash
-		echo ran >> "$SCRATCH/$2.ran"
+		echo "\$*" >> "$SCRATCH/$2.ran"
 		[[ "$state $2" != "fails person" ]] || exit 1
 		signature() { printf -- '-----BEGIN %s-----\n%s\n-----END %s-----\n' "\$1" "$2" "\$1"; }
 		case " \$* " in
@@ -8929,7 +8939,7 @@ public sealed class WorkshopSkillTests
 			chmod +x "$1"
 		}
 		mkdir -p "$SCRATCH/bin" "$SCRATCH/trusted"
-		signer "$SCRATCH/person.sh" person; signer "$SCRATCH/keyer.sh" keyer
+		signer "$SCRATCH/person.sh" person; signer "$SCRATCH/first.sh" first; signer "$SCRATCH/keyer.sh" keyer
 		for name in gpg gpgsm ssh-keygen; do signer "$SCRATCH/bin/$name" "$name"; done
 		person() { git config --file "$SCRATCH/person" "$@"; }
 		person "url.$SCRATCH/.insteadOf" https://github.com/
@@ -8948,6 +8958,11 @@ public sealed class WorkshopSkillTests
 			gpg.ssh.defaultKeyCommand*) person gpg.ssh.program "$SCRATCH/person.sh"
 				person gpg.ssh.defaultKeyCommand "$SCRATCH/person.sh" ;;
 			# One setting under two names: git takes the one the person wrote last.
+			gpg.program" crossed") person gpg.openpgp.program "$SCRATCH/person.sh" ;;
+			gpg.openpgp.program" crossed") person gpg.program "$SCRATCH/person.sh" ;;
+			*" twice") person gpg.program "$SCRATCH/first.sh"
+				git config --file "$SCRATCH/there" gpg.program "$SCRATCH/person.sh"
+				person "includeIf.gitdir:$SCRATCH/work/.path" "$SCRATCH/there" ;;
 			gpg.openpgp.program*) person gpg.program "$SCRATCH/none.sh"
 				person gpg.openpgp.program "$SCRATCH/person.sh" ;;
 			*) person "$key" "$SCRATCH/person.sh" ;;
@@ -8986,7 +9001,7 @@ public sealed class WorkshopSkillTests
 		if [[ $command == merge ]]; then # the merge needs the commit there, and `main` stays where it was
 			for name in control work; do git -C "$SCRATCH/$name" fetch -q --no-write-fetch-head "$remote" main; done
 		fi
-		for name in control work person keyer gpg gpgsm ssh-keygen; do rm -f "${SCRATCH:?}/$name.ran"; done
+		for name in control work person first keyer gpg gpgsm ssh-keygen; do rm -f "${SCRATCH:?}/$name.ran"; done
 		if [[ $state == unlisted ]]; then
 			[[ $command == merge ]] || git -C "$SCRATCH/work/.worktrees/7" add a.txt
 			printf '#!/bin/bash\n[[ " $* " != *" config --show-scope "* ]] || exit 7\nexec %q "$@"\n' "$(command -v git)" \
