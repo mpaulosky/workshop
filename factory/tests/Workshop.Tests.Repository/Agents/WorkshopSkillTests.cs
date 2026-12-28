@@ -10871,7 +10871,9 @@ public sealed class WorkshopSkillTests
 			chmod +x "$SCRATCH/$1.sh"
 		}
 		signer() { # a stand-in for gpg that signs anything, so that main's commit is a signed one
-			printf '#!/bin/bash\necho "[GNUPG:] SIG_CREATED " >&2\n' > "$SCRATCH/signer.sh"
+			# It reads the whole commit first: git fails the signing, whatever the stand-in printed, when it exits before
+			# git has written it all.
+			printf '#!/bin/bash\ncat > /dev/null\necho "[GNUPG:] SIG_CREATED " >&2\n' > "$SCRATCH/signer.sh"
 			printf 'echo "-----BEGIN PGP SIGNATURE-----"\n' >> "$SCRATCH/signer.sh"
 			printf 'echo; echo made-up; echo "-----END PGP SIGNATURE-----"\n' >> "$SCRATCH/signer.sh"
 			chmod +x "$SCRATCH/signer.sh"
