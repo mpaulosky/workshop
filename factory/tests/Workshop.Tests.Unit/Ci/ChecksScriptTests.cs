@@ -1186,7 +1186,8 @@ public sealed class ChecksScriptTests : IDisposable
 		}
 	}
 
-	// The linter applies neither setting to a literal path, so these two show that an ordinary name isn't handed on as one.
+	// The linter applies neither setting to a literal path, so these two show that an ordinary name isn't handed on as
+	// one.
 	[Theory]
 	[InlineData("docs/x.md", """ "ignores": ["docs"] """, "")]
 	[InlineData("named.md", """ "gitignore": true """, "named.md\n")]
