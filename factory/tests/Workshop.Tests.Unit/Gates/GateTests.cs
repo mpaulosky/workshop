@@ -8975,9 +8975,9 @@ public sealed class GateTests : IDisposable
 		(await ListInGateJsonAsync("addedFiles")).Should().Equal("global.json");
 	}
 
-	// No protected path matches one of these by its exact name: a folder in another letter case, and deploy/key.txt, which
-	// only gate.issueMustName lists. Each kind of path an unnamed change may not reach is here: the ones every repository
-	// keeps back, this one's own, and the owned folder and file. .Claude-old is only close.
+	// No protected path matches one of these by its exact name: a folder in another letter case, and deploy/key.txt,
+	// which only gate.issueMustName lists. Each kind of path an unnamed change may not reach is here: the ones every
+	// repository keeps back, this one's own, and the owned folder and file. .Claude-old is only close.
 	// The issue naming an owned one, as in the last two rows, changes nothing.
 	[Theory]
 	[InlineData("", ".Claude/settings.json")]
@@ -9094,8 +9094,9 @@ public sealed class GateTests : IDisposable
 		outcome.Value!.Failures.Should().BeEquivalentTo([NotNamed(changed)]);
 	}
 
-	// Another name some file system reads as a protected file's, or an entry in the place of a folder above one, counts as
-	// that file. intake's list still goes by the exact name, so an issue that names global.json doesn't name Global.json.
+	// Another name some file system reads as a protected file's, or an entry in the place of a folder above one, counts
+	// as that file. intake's list still goes by the exact name, so an issue that names global.json doesn't name
+	// Global.json.
 	// secrets/** is only in the protectedPaths of GitHub's config.
 	[Theory]
 	[InlineData("", "Global.json")]

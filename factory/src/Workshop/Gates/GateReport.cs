@@ -21,16 +21,16 @@ namespace Workshop.Gates;
 /// <param name="Failures">Every failed check.</param>
 /// <param name="HumanPaths">
 ///   The changed files that match <c>humanPaths</c> in <c>factory/config.json</c> or, on a Workshop job while
-///   <c>gate.jobsMayAddFiles</c> is on, only stand for one that does (<see cref="ProtectedPaths.StandingFor" />), which
-///   a person decides on; none when no file does, and <see langword="null" /> in a report written before the Gate listed
-///   them.
+///   <c>gate.jobsMayAddFiles</c> is on, only stand for one that does (<see cref="ProtectedPaths.StandingFor" />),
+///   which a person decides on; none when no file does, and <see langword="null" /> in a report written before the Gate
+///   listed them.
 /// </param>
 /// <param name="ProtectedChanged">
 ///   The protected paths a manual job changed, which the Manual Gate lists instead of failing it, or on a
 ///   <see cref="Jobs.JobTrack.Workshop" /> job the ones intake's <c>protectedFiles</c> names and the ones
 ///   <c>gate.jobsMayAddFiles</c> let it add, a path that only stands for a protected one
-///   (<see cref="ProtectedPaths.StandingFor" />) among them while that setting is on, which hold its push where a person
-///   reviews them; <see langword="null" /> in a report written before the Gate listed them.
+///   (<see cref="ProtectedPaths.StandingFor" />) among them while that setting is on, which hold its push where a
+///   person reviews them; <see langword="null" /> in a report written before the Gate listed them.
 /// </param>
 /// <param name="FlakyTests">
 ///   The tests that failed and then passed when <c>checks.sh</c> reran them, as <c>Project: Class.Method</c>, which
