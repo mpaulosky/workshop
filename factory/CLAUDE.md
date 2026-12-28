@@ -1144,10 +1144,10 @@
   break (LF, a carriage return, U+2028 or U+2029), which the linter passes over without a word in either form: the step
   fails before the linter starts, naming each such file once with the line break escaped (bash's `printf '%q'`). The
   other is a name that isn't UTF-8. The linter reads each sequence in it that isn't UTF-8 as one U+FFFD, in a folder's
-  name too, so it can't open the file, and its error names it that way, unless its settings ignore the file. When a file
-  is at the path it reads, listed by git or not, it would lint that one instead without a word. So `checks.sh` fails the
-  step itself before the linter starts, naming each such file once, also one the settings ignore
-  (`refuse_misread_names`). The caller's locale changes none of this. Each kind's files are listed
+  name too, so it can't open the file, and its error names it that way, unless its settings ignore the file. When
+  anything is at the path it reads, listed by git or not, a link to a device too, it would lint that one instead without
+  a word. So `checks.sh` fails the step itself before the linter starts, naming each such file once, also one the
+  settings ignore (`refuse_misread_names`). The caller's locale changes none of this. Each kind's files are listed
   right before its lint, and a `git ls-files` that fails fails the run there, with git's own error, a failed step
   `Listing the <kind> files` and no later lint, whether or not the repository has that kind's linter. Every git command
   it runs in the tree goes through `tree_git`, which turns off `core.fsmonitor` and, with `GIT_NO_LAZY_FETCH=1`, the

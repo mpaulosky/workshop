@@ -31,10 +31,10 @@
 # name in the linter's ignores and its gitignore setting don't count, while a pattern such as docs/** does. In either
 # form the linter passes over a path that holds a line break without a word, so the Markdown step fails on one, naming
 # it: LF, a carriage return, U+2028 and U+2029 count as a line break. It reads each sequence in a path that isn't UTF-8
-# as U+FFFD, so the step fails, naming the file, on one that has a file at the path read that way: the linter would lint
-# that one instead. A listed Markdown file that's gone from disk, and a link that leads to nothing or to a folder, is
-# left out before that. When git can't list one kind's files, the run fails there, naming the kind, whether or not the
-# repository has its linter.
+# as U+FFFD, so the step fails, naming the file, on one that has anything at the path read that way: the linter would
+# lint that one instead. A listed Markdown file that's gone from disk, and a link that leads to nothing or to a folder,
+# is left out before that. When git can't list one kind's files, the run fails there, naming the kind, whether or not
+# the repository has its linter.
 #
 # The tree's git config can name programs, and any command run there can write it. So each git command here turns the
 # file monitor and the fetch of missing objects off, and none runs a program that config names. For a promisor remote's
@@ -774,9 +774,10 @@ read_as_node_does() {
 	done
 }
 
-# markdownlint-cli2 can't open a path that isn't UTF-8, and says so, unless a file is at the path it reads in its place:
-# it lints that one instead without a word. So such a path fails the step, each named once, whether git lists the other
-# file or not. Any other path that isn't UTF-8 is left to the linter, whose settings can ignore it.
+# markdownlint-cli2 can't open a path that isn't UTF-8, and says so, unless anything is at the path it reads in its
+# place, a link to a device too: it lints that one instead without a word. So such a path fails the step, each named
+# once, whether git lists the other one or not, and also one the linter's settings ignore. Any other path that isn't
+# UTF-8 is left to the linter, whose settings can ignore it.
 refuse_misread_names() {
 	local file last="" found=false LC_ALL=C instead read_as
 	instead="checks.sh: markdownlint-cli2 would lint another file in place of one whose name isn't UTF-8, "
@@ -785,7 +786,7 @@ refuse_misread_names() {
 		[[ "$file" != "$last" ]] || continue
 		last="$file"
 		read_as_node_does "$file"
-		[[ "$read_as" != "$file" && -f "./$read_as" ]] || continue
+		[[ "$read_as" != "$file" && -e "./$read_as" ]] || continue
 		found=true
 		LC_ALL=C.UTF-8 printf '%s: %q\n' "$instead" "$file" >&2
 	done
