@@ -1101,7 +1101,10 @@
   line right after the total that says it's incomplete when a cost in it has models with no price (`unpriced` in its
   `cost.json`), which it names, or has `mayBeTooLow`, with or without such a model, every Round's
   findings (`JobFolder.ReadAnswers` reads `rounds/` too), per job how many findings repeat an earlier Round's rule
-  (`### Repeated rules`, from each finding's `repeats`) and follow-ups. It only reads; an answer it can't read is
+  (`### Repeated rules`, from each finding's `repeats`) and follow-ups. Under `## Follow-ups by file` it lists, for each
+  file git tracks, the number of jobs, manual ones included, whose last approval approves and has a follow-up that names
+  it, by its full path or by a file name only one file has. A job counts once per file. The files are listed through
+  `WorktreeGit`, and a listing that fails is said there instead of a count. It only reads; an answer it can't read is
   listed under "Not counted".
 - `summary.cs <results folder>` writes `summary.md` there from `checks.sh`'s `steps.tsv` (outcome, milliseconds and
   name per step), the test projects' `*.trx` reports and `coverage/SummaryGithub.md`. It lists at most 30 failed tests,

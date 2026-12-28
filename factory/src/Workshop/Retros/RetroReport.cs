@@ -13,6 +13,7 @@ using System.Text.RegularExpressions;
 
 using Workshop.Costs;
 using Workshop.Gates;
+using Workshop.Issues;
 using Workshop.Jobs;
 
 namespace Workshop.Retros;
@@ -29,10 +30,14 @@ public static partial class RetroReport
 	///   Writes the report.
 	/// </summary>
 	/// <param name="jobs">The jobs to count, in issue order.</param>
+	/// <param name="listing">
+	///   git's answer to <c>ls-files -z</c>: the repository's tracked files, or why it couldn't list them.
+	/// </param>
 	/// <returns>The Markdown.</returns>
-	public static string Write(IReadOnlyList<RetroJob> jobs)
+	public static string Write(IReadOnlyList<RetroJob> jobs, CommandResult listing)
 	{
 		ArgumentNullException.ThrowIfNull(jobs);
+		ArgumentNullException.ThrowIfNull(listing);
 		StringBuilder report = new();
 		report.AppendLine("# Workshop retro").AppendLine();
 		// A person builds a manual job, so its Rounds and findings say nothing about the builder: it's counted on its own.
@@ -52,6 +57,8 @@ public static partial class RetroReport
 		WriteCost(report, built);
 		WriteFindings(report, built);
 		WriteFollowUps(report, built);
+		// A file is as much worth a closer look when a person built the job, so manual jobs count here.
+		WriteFollowUpsByFile(report, jobs, listing);
 		WriteManual(report, manual);
 		WriteUnreadable(report, jobs);
 		return report.ToString();
@@ -151,7 +158,7 @@ public static partial class RetroReport
 		IEnumerable<(string Note, int Issue)> moves = jobs.SelectMany(job => job.Job.History
 			.Where(counts)
 			.Select(move => (Note: string.IsNullOrWhiteSpace(move.Note) ? "(no note)" : move.Note.Trim(), job.Job.Issue)));
-		WriteCounts(report, moves.GroupBy(move => move.Note, move => move.Issue, StringComparer.Ordinal));
+		WriteCounts(report, moves.GroupBy(move => move.Note, move => move.Issue, StringComparer.Ordinal), OneLine);
 	}
 
 	private static void WriteCost(StringBuilder report, IReadOnlyList<RetroJob> jobs)
@@ -247,12 +254,7 @@ public static partial class RetroReport
 	private static void WriteFollowUps(StringBuilder report, IReadOnlyList<RetroJob> jobs)
 	{
 		Heading(report, "## Follow-ups");
-		(int Issue, RoundApproval Approval)[] approved =
-		[
-			.. jobs.Select(job => (job.Job.Issue, Approval: job.Answers.Approvals is [.., RoundApproval last] ? last : null))
-				.Where(entry => entry.Approval?.Decision == "approve")
-				.Select(entry => (entry.Issue, entry.Approval!)), // Kept only when it has an approve decision.
-		];
+		(int Issue, RoundApproval Approval)[] approved = Approved(jobs);
 		int withFollowUps = approved.Count(entry => entry.Approval.FollowUps.Count > 0);
 		int count = approved.Sum(entry => entry.Approval.FollowUps.Count);
 		report.AppendLine(Invariant(
@@ -264,6 +266,90 @@ public static partial class RetroReport
 				report.AppendLine(Invariant($"- #{issue}: {OneLine(followUp)}"));
 			}
 		}
+	}
+
+	private static void WriteFollowUpsByFile(
+		StringBuilder report, IReadOnlyList<RetroJob> jobs, CommandResult listing)
+	{
+		Heading(report, "## Follow-ups by file");
+		if (listing.ExitCode != 0)
+		{
+			string why = OneLine(listing.Error);
+			report.Append(Invariant(
+				$"The files weren't counted: git couldn't list them (exit code {listing.ExitCode})."))
+				.AppendLine(why.Length == 0 ? string.Empty : $" {why}");
+			return;
+		}
+
+		// git lists a path with a merge conflict once for each of its stages.
+		string[] files =
+		[
+			.. listing.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries).Distinct(StringComparer.Ordinal),
+		];
+		HashSet<string> unshared = files.GroupBy(FileName, StringComparer.Ordinal)
+			.Where(sameName => sameName.Count() == 1).Select(sameName => sameName.Key).ToHashSet(StringComparer.Ordinal);
+		IEnumerable<(string File, int Issue)> named = Approved(jobs).SelectMany(entry => files
+			.Where(file => entry.Approval.FollowUps.Any(followUp => Holds(followUp, file)
+				|| (unshared.Contains(FileName(file)) && Holds(followUp, FileName(file)))))
+			.Select(file => (file, entry.Issue)));
+		WriteCounts(report, named.GroupBy(entry => entry.File, entry => entry.Issue, StringComparer.Ordinal), WorktreeGit.Shown);
+	}
+
+	// Each job whose last approval approves, with that approval.
+	private static (int Issue, RoundApproval Approval)[] Approved(IReadOnlyList<RetroJob> jobs)
+	{
+		return
+		[
+			.. jobs.Select(job => (job.Job.Issue, Approval: job.Answers.Approvals is [.., RoundApproval last] ? last : null))
+				.Where(entry => entry.Approval?.Decision == "approve")
+				.Select(entry => (entry.Issue, entry.Approval!)), // Kept only when it has an approve decision.
+		];
+	}
+
+	// The last part of a path as git prints it, whatever the platform's own separator is.
+	private static string FileName(string path)
+	{
+		return path[(path.LastIndexOf('/', StringComparison.Ordinal) + 1)..];
+	}
+
+	// Whether the text holds the path or file name as a whole name, not as a part of a longer one.
+	private static bool Holds(string text, string name)
+	{
+		for (int at = text.IndexOf(name, StringComparison.Ordinal);
+			at >= 0;
+			at = text.IndexOf(name, at + 1, StringComparison.Ordinal))
+		{
+			if (StartsWhole(text.AsSpan(0, at)) && EndsWhole(text.AsSpan(at + name.Length)))
+			{
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	private static bool StartsWhole(ReadOnlySpan<char> before)
+	{
+		Rune.DecodeLastFromUtf16(before, out Rune last, out _);
+		return !IsNamePart(last) && last.Value != '.';
+	}
+
+	// A full stop that ends a sentence ends the name too, while one before an extension goes on with it.
+	private static bool EndsWhole(ReadOnlySpan<char> after)
+	{
+		Rune.DecodeFromUtf16(after, out Rune next, out _);
+		if (next.Value != '.')
+		{
+			return !IsNamePart(next);
+		}
+
+		Rune.DecodeFromUtf16(after[1..], out Rune second, out _);
+		return !Rune.IsLetterOrDigit(second) && second.Value != '_';
+	}
+
+	private static bool IsNamePart(Rune rune)
+	{
+		return Rune.IsLetterOrDigit(rune) || rune.Value is '_' or '-' or '/';
 	}
 
 	private static void WriteUnreadable(StringBuilder report, IReadOnlyList<RetroJob> jobs)
@@ -284,12 +370,13 @@ public static partial class RetroReport
 		}
 	}
 
-	private static void WriteCounts(StringBuilder report, IEnumerable<IGrouping<string, int>> groups)
+	private static void WriteCounts(
+		StringBuilder report, IEnumerable<IGrouping<string, int>> groups, Func<string, string> shown)
 	{
 		foreach (IGrouping<string, int> group in groups.OrderByDescending(group => group.Count())
 			.ThenBy(group => group.Key, StringComparer.Ordinal))
 		{
-			report.AppendLine(Invariant($"- {OneLine(group.Key)}: {group.Count()} ({Issues(group.Distinct())})"));
+			report.AppendLine(Invariant($"- {shown(group.Key)}: {group.Count()} ({Issues(group.Distinct())})"));
 		}
 	}
 

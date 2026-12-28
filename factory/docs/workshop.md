@@ -895,6 +895,10 @@ next` leaves an issue without one in the queue until a person gives it one. The 
 `milestone.yml`, rerun when the milestone or title changes, so CI runs once per push: opening a pull request with its
 milestone would otherwise start CI twice, and the run the other cancelled could stand as its check.
 
+At each Release, a person runs `retro.cs` and reads `## Follow-ups by file`, the number of jobs whose follow-ups name
+each file. From those counts the person decides which files join or leave the list of files jobs keep coming back to. No
+script changes that list.
+
 1. **Hand in.** `/workshop manual <n>` starts the job on the manual track (`job.cs new <n> <title> --manual`) and runs
    Intake and Spec as for any job. Starting it labels the issue `workshop:in-progress` beside `manual-run`. The
    orchestrator tells intake, the spec-writer and the spec reviewer it's a manual job, outside the issue text, so
