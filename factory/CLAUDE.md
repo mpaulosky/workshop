@@ -1167,10 +1167,12 @@
   and the Gate's tests would fail with `Gate.BuildFileAbove`.
 - `checks.sh` starts every `dotnet test`, fast or slow and the reruns too, with `setsid`, in a session of its own that
   has no terminal, as on CI. What the run prints still reaches the caller, but a program in it that opens `/dev/tty`,
-  such as a password prompt, gets an error and never waits. So a run with tests to start needs `setsid` (util-linux or
-  busybox) and without it fails before the build with `checks.sh: missing tool: setsid`. macOS doesn't come with it.
-  `checks.sh` turns job control off for itself (`set +m`), since with a caller's `bash -m` or exported `SHELLOPTS`
-  `setsid` would fork and exit 0, and a failed run would count as passed.
+  such as a password prompt, gets an error and never waits. It starts each `dotnet build` that way too where there is a
+  `setsid`, so an interrupted run stops all that the build or the test run started. Only a run with tests to start needs
+  `setsid` (util-linux or busybox) and without it fails before the build with `checks.sh: missing tool: setsid`. macOS
+  doesn't come with it, and there an interrupted run stops only a build's own process. `checks.sh` turns job control off
+  for itself (`set +m`), since with a caller's `bash -m` or exported `SHELLOPTS` `setsid` would fork and exit 0, and a
+  failed build or test run would count as passed.
 - `checks.sh` writes three files to `TestResults/` when it passes, for the Stop hook (`.claude/hooks/on-stop.py`):
   `checks-passed`, `checks-ignored` (the git-ignored files the run wrote) and `checks-files`, an entry for every regular
   file and link in the tree: its own modification time in seconds with at least nine digits after the dot, its size in
