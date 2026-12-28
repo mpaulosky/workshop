@@ -19,6 +19,15 @@ namespace Workshop.Gates;
 /// <param name="git">Runs <c>git</c>.</param>
 public sealed class GitBranchChanges(ICommandRunner git) : IBranchChanges
 {
+	// Lists a submodule whatever diff.ignoreSubmodules and submodule.<name>.ignore say, which the config sets, and the
+	// second one a committed .gitmodules too: an ignored one under a protected path would pass the gate unnamed.
+	private const string EverySubmodule = "--ignore-submodules=none";
+
+	// What the read of the added lines runs with: every read's variables, and an empty GIT_DIFF_OPTS, since an
+	// inherited one that asks for context lines overrides -U0.
+	private static readonly Dictionary<string, string> s_noContext =
+		new(WorktreeGit.Variables, StringComparer.Ordinal) { ["GIT_DIFF_OPTS"] = string.Empty };
+
 	/// <inheritdoc />
 	public async Task<Outcome<BranchChanges>> ReadAsync(
 		string worktree, string main, CancellationToken cancellationToken)
@@ -55,7 +64,10 @@ public sealed class GitBranchChanges(ICommandRunner git) : IBranchChanges
 		// diff runs an external diff or a text conversion, which the config names.
 		CommandResult diff = await ObjectsAsync(
 			worktree,
-			["diff", "-z", "--name-status", "--no-renames", "--no-ext-diff", "--no-textconv", $"{main}...{judged}"],
+			[
+				"diff", "-z", "--name-status", "--no-renames", "--no-ext-diff", "--no-textconv", EverySubmodule,
+				$"{main}...{judged}",
+			],
 			cancellationToken).ConfigureAwait(false);
 		if (diff.ExitCode != 0)
 		{
@@ -64,13 +76,18 @@ public sealed class GitBranchChanges(ICommandRunner git) : IBranchChanges
 
 		// No context lines, so every line after a hunk's header is one it removes or adds. A submodule is shown by its
 		// commits, whatever diff.submodule says, so no diff is started in one.
-		CommandResult lines = await ObjectsAsync(
-			worktree,
+		// --text prints a file's lines though an attribute turns its diff off, which a committed .gitattributes can do,
+		// and the two prefixes are the ones GitDiff expects, whatever diff.dstPrefix and diff.noprefix say.
+		// --inter-hunk-context=0 keeps nearby hunks apart, whatever diff.interHunkContext says, since a joined hunk holds
+		// the unchanged lines between them, which GitDiff doesn't expect.
+		// It runs with WorktreeGit's options, as every read does, and with one variable more.
+		CommandResult lines = await git.RunAsync(
 			[
-				"diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--submodule=short", "--no-renames",
-				$"{main}...{judged}", "--", "*.cs", "*.razor",
+				"-C", worktree, .. WorktreeGit.Options, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv",
+				"--submodule=short", "--no-renames", "--text", "--src-prefix=a/", "--dst-prefix=b/",
+				"--inter-hunk-context=0", $"{main}...{judged}", "--", "*.cs", "*.razor",
 			],
-			cancellationToken).ConfigureAwait(false);
+			s_noContext, cancellationToken).ConfigureAwait(false);
 		if (lines.ExitCode != 0)
 		{
 			return Failed(lines);
@@ -95,7 +112,8 @@ public sealed class GitBranchChanges(ICommandRunner git) : IBranchChanges
 		foreach (string commit in commits.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
 		{
 			CommandResult files = await ObjectsAsync(
-				worktree, ["diff-tree", "--no-commit-id", "--name-only", "-r", "-z", "--no-textconv", commit],
+				worktree,
+				["diff-tree", "--no-commit-id", "--name-only", "-r", "-z", "--no-textconv", EverySubmodule, commit],
 				cancellationToken)
 				.ConfigureAwait(false);
 			if (files.ExitCode != 0)
