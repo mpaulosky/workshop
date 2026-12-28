@@ -402,7 +402,9 @@ public sealed partial class UpdateBranchesWorkflowTests
 	public void Workflow_Token_IsThePatAndTheJobsOwnStaysReadOnly()
 	{
 		// Arrange
-		string[] lines = [.. Workflow().Where(line => !line.TrimStart().StartsWith('#', StringComparison.Ordinal))];
+		// Neither a comment nor a blank line ends a block in YAML, so neither may end one here.
+		string[] lines = [.. Workflow().Where(line =>
+			!string.IsNullOrWhiteSpace(line) && !line.TrimStart().StartsWith('#', StringComparison.Ordinal))];
 
 		// Act
 		string[] secrets = Holding("secrets");
