@@ -326,7 +326,7 @@ public sealed class CleanCli(
 
 			if (!path.StartsWith(new JobFolders(mainCheckout).WorktreesFolder + "/", StringComparison.Ordinal))
 			{
-				return $"checked out at {path}, outside .worktrees/";
+				return $"checked out at {WorktreeGit.Shown(path)}, outside .worktrees/";
 			}
 
 			// clean.cs runs outside the sandbox, and a job's commands can write the git config its worktree uses: the
@@ -353,7 +353,8 @@ public sealed class CleanCli(
 					return removed.Error.Trim();
 				}
 
-				await output.WriteLineAsync($"REMOVED worktree {path}".AsMemory(), cancellationToken).ConfigureAwait(false);
+				await output.WriteLineAsync($"REMOVED worktree {WorktreeGit.Shown(path)}".AsMemory(), cancellationToken)
+					.ConfigureAwait(false);
 			}
 		}
 

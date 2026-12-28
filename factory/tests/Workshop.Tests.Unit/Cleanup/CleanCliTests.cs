@@ -1265,6 +1265,38 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 	// git worktree prune drops the record of a worktree whose .git is gone, and with the record goes the only thing
 	// that says its branch is checked out: the next run would delete a merged branch whose worktree still holds work.
 	// So no prune runs while a worktree git lists has its folder on disk with no .git in it.
+	// git's listing is split at \n, so the line-break rows use \r.
+	[Theory]
+	[InlineData("outside", "1\rodd", "1 odd")]
+	[InlineData("outside", "1\u001b[31modd", "1 [31modd")]
+	[InlineData("outside", "1\u2028\u202eodd", "1  odd")]
+	[InlineData("inside", "1\rodd", "1 odd")]
+	[InlineData("inside", "1\u001b[31modd", "1 [31modd")]
+	[InlineData("inside", "1\u2028\u202eodd", "1  odd")]
+	public async Task RunAsync_WorktreePathWithHiddenCharacters_ShowsThemAsSpaces(string where, string odd, string shown)
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows holds no name with a line break or an escape.");
+		bool outside = where == "outside";
+		string parent = outside ? Path.Combine(_folder.Path, "elsewhere") : Path.Combine(_clone, ".worktrees");
+		string worktree = Path.Combine(parent, odd);
+		string head = await Branch("feature/1-odd", worktree);
+		Pull("feature/1-odd", new BranchPull(7, Open: false, Merged: true, head));
+
+		// Act
+		int exitCode = await Clean();
+
+		// Assert
+		exitCode.Should().Be(0, _error.ToString());
+		_output.ToString().IndexOfAny(['\r', '\u001b', '\u2028', '\u202e']).Should().Be(-1);
+		string line = outside
+			? $"KEPT local feature/1-odd: checked out at {parent}/{shown}, outside .worktrees/"
+			: $"REMOVED worktree {parent}/{shown}";
+		_output.ToString().Split('\n').Where(printed => printed == line).Should().ContainSingle(_output.ToString());
+		Directory.Exists(worktree).Should().Be(outside);
+		(await Branches()).Should().Equal(outside ? ["feature/1-odd", "main"] : ["main"]);
+	}
+
 	[Theory]
 	[InlineData("a trusted repository")]
 	[InlineData("no trusted repository")]

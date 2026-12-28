@@ -159,7 +159,8 @@ public sealed class GitBranchChanges(ICommandRunner git) : IBranchChanges
 		{
 			null => null,
 			true => Outcome<BranchChanges>.Fail(
-				"Git.Failed", $"{file} gives commits other parents than their own, so the diff can't be trusted."),
+				"Git.Failed",
+				$"{WorktreeGit.Shown(file)} gives commits other parents than their own, so the diff can't be trusted."),
 			false => NotPlain(file),
 		};
 	}
@@ -167,7 +168,7 @@ public sealed class GitBranchChanges(ICommandRunner git) : IBranchChanges
 	private static Outcome<BranchChanges> NotPlain(string file)
 	{
 		return Outcome<BranchChanges>.Fail(
-			"Git.Failed", $"{file} isn't a plain file, so what git reads from it can't be checked.");
+			"Git.Failed", $"{WorktreeGit.Shown(file)} isn't a plain file, so what git reads from it can't be checked.");
 	}
 
 	// Whether the grafts file holds anything: null when nothing is there or it's an empty plain file, and false when
