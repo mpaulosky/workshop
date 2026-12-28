@@ -624,8 +624,8 @@ signal_group() { kill -s "$1" -- "-$2" 2>/dev/null || kill -s "$1" -- "$2" 2>/de
 remove_build_folder() {
 	[[ -n "$build_folder" ]] || return 0
 	rm -rf -- "$build_folder" 2>/dev/null ||
-		echo "checks.sh: warning: couldn't remove $build_folder, the builds' temporary folder; the checks' result" \
-			"stands" >&2
+		echo "checks.sh: warning: couldn't remove $build_folder, the builds' temporary folder; the checks'" \
+			"result stands" >&2
 	build_folder=""
 }
 
