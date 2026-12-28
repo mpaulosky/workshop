@@ -841,7 +841,8 @@ A session's own git commands run outside the sandbox too, in checkouts whose git
 safe git command of the `workshop` and `branch-review` skills fetches only from `https://github.com/<repository>.git`,
 the trusted repository, and takes the programs that reach a remote or sign only from the person's own git config. It and
 the format command first make the status command's two looks, and stop with `NO WORKTREE` when git would answer for
-another folder.
+another folder. Before any command but a `log`, the safe git command also refuses a link in the git dir that git would
+write through, with `LINK IN GIT DIR`.
 
 ## The manual track
 

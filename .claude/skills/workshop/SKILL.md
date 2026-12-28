@@ -124,12 +124,22 @@ The request: $ARGUMENTS
     given='<folder>'
     folder=$(builtin pwd -P)
     [[ $given == . ]] || folder+="/$given"
-    asked() { command git --no-pager -C "$folder" "${@}" 2> /dev/null; }; own=(rev-parse --absolute-git-dir)
     { [[ -f $folder/.git && ! -L $folder/.git && -s $folder/.git ]] \
       || [[ $given == . && -d $folder/.git && ! -L $folder/.git ]]; } \
-      && [[ $(asked rev-parse --show-toplevel) == "$folder" ]] \
-      && { [[ ! -d $folder/.git ]] || [[ $(asked "${own[@]}") == "$folder/.git" ]]; } \
+      && [[ $(command git --no-pager -C "$folder" rev-parse --show-toplevel 2> /dev/null) == "$folder" ]] \
       || { builtin echo 'NO WORKTREE' >&2; exit 2; }
+    trunk='' asked=$folder
+    for folder in "$(builtin pwd -P)" "$asked"; do
+      dir=$(command git --no-pager -C "$folder" rev-parse --absolute-git-dir 2> /dev/null)
+      common=$(command git --no-pager -C "$folder" rev-parse --path-format=absolute --git-common-dir 2> /dev/null)
+      trunk=${trunk:-$common} back=''
+      [[ ! -f $dir/gitdir || -L $dir/gitdir ]] || { back=$(< "$dir/gitdir"); } 2> /dev/null
+      [[ $back == /* ]] || back="$dir/$back"
+      [[ $trunk == */.git && $common == "$trunk" && ! -L $folder/.git ]] \
+        && if [[ -d $folder/.git ]]; then [[ $dir == "$folder/.git" && $dir == "$common" ]]
+        else [[ ${dir%/*} == "$trunk/worktrees" && $back == */.git && ${back%/*} -ef $folder ]]; fi \
+        || { builtin echo 'NO WORKTREE' >&2; exit 2; }
+    done
     list=$(command git --no-pager -C "$folder" config --name-only --get-regexp '^(filter|hook)\.') || [[ $? -eq 1 ]] \
       || exit 1
     count=${GIT_CONFIG_COUNT:-0}
@@ -157,8 +167,12 @@ The request: $ARGUMENTS
   folder than the one it was given: a folder that holds no plain, non-empty `.git` file of its own, where for `.` a
   `.git` folder of its own counts too, or one whose top-level folder, by its physical path, is another one. For `.`, a
   `.git` folder counts only when git's own absolute git dir is that very folder, so one git passes over, such as an
-  empty one, never does. A folder is clean only when the command exits 0 and prints nothing: one that fails prints no
-  status, so its empty output never counts as clean.
+  empty one, never does. For `.`, a `.git` folder counts only when it's also its own common git dir, so one with a
+  `commondir` file that names another never does. A `.git` file counts only when git's own absolute git dir is a folder
+  directly under the `worktrees` folder of the main checkout's `.git`, and that folder's `gitdir` file names this
+  folder's `.git`, so one that names the main checkout's `.git` or another repository never does. A folder is clean only
+  when the command exits 0 and prints nothing: one that fails prints no status, so its empty output never counts as
+  clean.
 - **The worktree diff.** Wherever this skill shows or lists what a manual Job's worktree holds uncommitted, run this
   command from the repository's root, outside the sandbox, and never a plain `git diff`, which runs the programs the
   worktree's git config and attributes name. `<form>` is left out for the full form, is `--name-only` for the names
@@ -170,6 +184,18 @@ The request: $ARGUMENTS
     [[ -f $folder/.git && ! -L $folder/.git && -s $folder/.git ]] \
       && [[ $(command git --no-pager -C "$folder" rev-parse --show-toplevel 2> /dev/null) == "$folder" ]] \
       || { builtin echo 'NO WORKTREE' >&2; exit 2; }
+    trunk='' asked=$folder
+    for folder in "$(builtin pwd -P)" "$asked"; do
+      dir=$(command git --no-pager -C "$folder" rev-parse --absolute-git-dir 2> /dev/null)
+      common=$(command git --no-pager -C "$folder" rev-parse --path-format=absolute --git-common-dir 2> /dev/null)
+      trunk=${trunk:-$common} back=''
+      [[ ! -f $dir/gitdir || -L $dir/gitdir ]] || { back=$(< "$dir/gitdir"); } 2> /dev/null
+      [[ $back == /* ]] || back="$dir/$back"
+      [[ $trunk == */.git && $common == "$trunk" && ! -L $folder/.git ]] \
+        && if [[ -d $folder/.git ]]; then [[ $dir == "$folder/.git" && $dir == "$common" ]]
+        else [[ ${dir%/*} == "$trunk/worktrees" && $back == */.git && ${back%/*} -ef $folder ]]; fi \
+        || { builtin echo 'NO WORKTREE' >&2; exit 2; }
+    done
     list=$(command git --no-pager -C "$folder" config --name-only --get-regexp '^(filter|hook)\.') || [[ $? -eq 1 ]] \
       || exit 1
     count=${GIT_CONFIG_COUNT:-0}
@@ -202,8 +228,8 @@ The request: $ARGUMENTS
   whatever its options: the worktree's own index keeps its bytes. The copy keeps the index's own time, by which git
   tells a file changed in the index's last second from an unchanged one. Before it lists anything, it fails with `NO
   WORKTREE` when `.worktrees/<n>` holds no `.git` file of its own, or when git's top-level folder there is another one
-  (`core.worktree`): git would answer for another folder. Any exit code but 0 means the diff couldn't be made: nothing
-  it printed is read, and no list it gave is taken as empty.
+  (`core.worktree`): git would answer for another folder. It counts a `.git` file only as the status command does. Any
+  exit code but 0 means the diff couldn't be made: nothing it printed is read, and no list it gave is taken as empty.
 - **The merge undo.** To undo an uncommitted conflict merge in a manual Job's worktree, run this command from the
   repository's root, outside the sandbox, and never a plain `git merge --abort`, which runs the same programs:
 
@@ -213,8 +239,19 @@ The request: $ARGUMENTS
     [[ -f $folder/.git && ! -L $folder/.git && -s $folder/.git ]] \
       && [[ $(command git --no-pager -C "$folder" rev-parse --show-toplevel 2> /dev/null) == "$folder" ]] \
       || { builtin echo 'NO WORKTREE' >&2; exit 2; }
-    dir=$(command git --no-pager -C "$folder" rev-parse --absolute-git-dir) && [[ -f $dir/MERGE_HEAD ]] \
-      || { builtin echo 'NO MERGE' >&2; exit 1; }
+    trunk='' asked=$folder
+    for folder in "$(builtin pwd -P)" "$asked"; do
+      dir=$(command git --no-pager -C "$folder" rev-parse --absolute-git-dir 2> /dev/null)
+      common=$(command git --no-pager -C "$folder" rev-parse --path-format=absolute --git-common-dir 2> /dev/null)
+      trunk=${trunk:-$common} back=''
+      [[ ! -f $dir/gitdir || -L $dir/gitdir ]] || { back=$(< "$dir/gitdir"); } 2> /dev/null
+      [[ $back == /* ]] || back="$dir/$back"
+      [[ $trunk == */.git && $common == "$trunk" && ! -L $folder/.git ]] \
+        && if [[ -d $folder/.git ]]; then [[ $dir == "$folder/.git" && $dir == "$common" ]]
+        else [[ ${dir%/*} == "$trunk/worktrees" && $back == */.git && ${back%/*} -ef $folder ]]; fi \
+        || { builtin echo 'NO WORKTREE' >&2; exit 2; }
+    done
+    [[ -f $dir/MERGE_HEAD ]] || { builtin echo 'NO MERGE' >&2; exit 1; }
     list=$(command git --no-pager -C "$folder" config --name-only --get-regexp '^(filter|hook)\.') || [[ $? -eq 1 ]] \
       || exit 1
     count=${GIT_CONFIG_COUNT:-0}
@@ -242,8 +279,8 @@ The request: $ARGUMENTS
   branch or a tag of that name: with none it fails with `NO MERGE` and changes nothing, staged changes included. It
   never applies an autostash to the files, which would run a merge driver: one the merge kept goes to git's stash
   list. Like the worktree diff, it fails with `NO WORKTREE` before it lists anything when `.worktrees/<n>` holds no
-  `.git` file of its own or git's top-level folder there is another one. Any exit code but 0 means the merge is still
-  open.
+  `.git` file of its own or git's top-level folder there is another one. It counts a `.git` file only as the status
+  command does. Any exit code but 0 means the merge is still open.
 - **The safe git command.** A session fetches, pulls, reads logs and diffs, merges, commits and adds or removes a
   worktree outside the sandbox, in a checkout or a worktree whose git config and attributes sandboxed commands can
   write, where plain git runs the programs they name. Wherever this skill gives a git command to the safe git command,
@@ -258,23 +295,39 @@ The request: $ARGUMENTS
   (
     folder='<folder>' also='<worktree>'
     fail() { builtin echo "${1}" >&2; exit "${2:-1}"; }
-    places=()
+    places=() dirs=() first='' trunk=''
     for given in "$folder" ${also:+"$also"}; do
       at=$(builtin pwd -P)
       [[ $given == . ]] || at+="/$given"
       { [[ -f $at/.git && ! -L $at/.git && -s $at/.git ]] \
         || [[ $given == . && -d $at/.git && ! -L $at/.git ]]; } \
         && [[ $(command git --no-pager -C "$at" rev-parse --show-toplevel 2> /dev/null) == "$at" ]] \
-        && { [[ ! -d $at/.git ]] \
-          || [[ $(command git --no-pager -C "$at" rev-parse --absolute-git-dir 2> /dev/null) == "$at/.git" ]]; } \
         || fail 'NO WORKTREE' 2
-      places+=("$at")
+      for spot in "$(builtin pwd -P)" "$at"; do
+        dir=$(command git --no-pager -C "$spot" rev-parse --absolute-git-dir 2> /dev/null)
+        common=$(command git --no-pager -C "$spot" rev-parse --path-format=absolute --git-common-dir 2> /dev/null)
+        trunk=${trunk:-$common} back=''
+        [[ ! -f $dir/gitdir || -L $dir/gitdir ]] || { back=$(< "$dir/gitdir"); } 2> /dev/null
+        [[ $back == /* ]] || back="$dir/$back"
+        [[ $trunk == */.git && $common == "$trunk" && ! -L $spot/.git ]] \
+          && if [[ -d $spot/.git ]]; then [[ $dir == "$spot/.git" && $dir == "$common" ]]
+          else [[ ${dir%/*} == "$trunk/worktrees" && $back == */.git && ${back%/*} -ef $spot ]]; fi \
+          || fail 'NO WORKTREE' 2
+      done
+      places+=("$at") dirs+=("$dir" "$common") first=${first:-$at}
     done
+    builtin set -- <command>
+    if [[ ${1} != log ]]; then
+      found=$(for dir in "${dirs[@]}"; do
+        command find "$dir" -mindepth 1 -maxdepth 1 -type l ! -name hooks ! -name info ! -name objects || exit 1
+        for sub in refs logs; do [[ ! -d $dir/$sub ]] || command find "$dir/$sub" -type l || exit 1; done
+      done 2> /dev/null) && [[ -z $found ]] || fail 'LINK IN GIT DIR' 2
+    fi
     list=$(for place in "${places[@]}"; do
       command git --no-pager -C "$place" config --name-only --get-regexp '^(filter|hook|merge)\.' || [[ $? -eq 1 ]] \
         || exit 1
     done) || exit 1
-    gpg=gpg x509=gpgsm ssh=ssh-keygen key='' refs=: include='' names=() values=()
+    gpg=gpg x509=gpgsm ssh=ssh-keygen key='' refs=: include='' pairs=()
     kinds='^(gpg|include(if)?|credential|http|url|protocol|remote)\.|^ssh\.variant$'
     kinds+='|^core\.(alternaterefscommand|sshcommand|askpass|gitproxy)$'
     while IFS= builtin read -r -d '' scope && IFS= builtin read -r -d '' entry; do
@@ -293,9 +346,9 @@ The request: $ARGUMENTS
         gpg.ssh.defaultkeycommand) key=$value ;;
         core.alternaterefscommand) refs=$value ;;
         gpg.* | include.* | includeif.*) ;;
-        *) names+=("$name") values+=("$value") ;;
+        *) pairs+=("$name" "$value") ;;
       esac
-    done < <(command git --no-pager -C "${places[0]}" config --show-scope -z --get-regexp "$kinds" \
+    done < <(command git --no-pager -C "$first" config --show-scope -z --get-regexp "$kinds" \
       || [[ $? -eq 1 ]] || builtin printf 'failed\0\0')
     count=${GIT_CONFIG_COUNT:-0}
     off() {
@@ -322,13 +375,12 @@ The request: $ARGUMENTS
         merge.*.driver) off "$key" 'command git merge-file -L %X -L %S -L %Y --marker-size=%L %A %O %B' ;;
       esac
     done <<< "$list"
-    builtin set -- <command>
     [[ ${1} != worktree || ${2} != add || -z $include ]] || fail "$include"
     if [[ ${1} == fetch || ${1} == pull ]]; then
       [[ -n '<repository>' ]] || fail 'NO REPOSITORY'
       call=(command git --no-pager --no-replace-objects --no-lazy-fetch -c core.commitGraph=false --shallow-file ""
         -c advice.graftFileDeprecated=false -c core.hooksPath=/dev/null)
-      here=("${call[@]}" -C "${places[0]}")
+      here=("${call[@]}" -C "$first")
       [[ ${1} == fetch ]] || "${here[@]}" symbolic-ref -q HEAD > /dev/null || fail 'NO BRANCH'
       command mkdir -p ~/.cache 2> /dev/null \
         && own=$(command mktemp -d ~/.cache/workshop-safe-fetch.XXXXXX 2> /dev/null) || fail 'NO FOLDER'
@@ -337,7 +389,10 @@ The request: $ARGUMENTS
       "${apart[@]}" -c core.sharedRepository=false init --bare --quiet --template= "$own/git" || fail 'NO FOLDER'
       (
         count=0
-        for i in "${!names[@]}"; do off "${names[i]}" "${values[i]}"; done
+        name=''
+        for value in "${pairs[@]}"; do
+          if [[ -z $name ]]; then name=$value; else off "$name" "$value"; name=''; fi
+        done
         builtin unset GIT_CONFIG_PARAMETERS
         export GIT_CONFIG_COUNT=$count GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
         "${apart[@]}" -c transfer.fsckObjects=true -c fetch.fsckObjects=true -c maintenance.auto=false \
@@ -364,9 +419,9 @@ The request: $ARGUMENTS
       off protocol.file.allow always
       off fetch.bundleURI ''
       export GIT_CONFIG_COUNT=$count
-      options=()
-      for given in "${@:2}"; do [[ $given != -?* || $given == -- ]] || options+=("$given"); done
-      command git --no-pager -C "${places[0]}" pull "${options[@]}" -- "$own/git" refs/heads/main
+      kept=()
+      for given in "${@:2}"; do [[ $given != -?* || $given == -- ]] || kept+=("$given"); done
+      command git --no-pager -C "$first" pull "${kept[@]}" -- "$own/git" refs/heads/main
       exit
     fi
     export GIT_CONFIG_COUNT=$count GIT_NO_LAZY_FETCH=1
@@ -381,18 +436,21 @@ The request: $ARGUMENTS
 
   It fetches only from `https://github.com/<repository>.git`, for a pull too, never from a remote the checkout names,
   and sets `origin/main` to the `main` it got. A fetch and a pull take only `main` from the trusted repository, whatever
-  remote or refspec the command names, and a fetch that succeeds shows no output. That fetch runs in a new bare
-  repository of its own under `~/.cache`, which it removes however it ends, takes no tags and checks every object
-  against its id; the pull then takes `main` from there, with the options the command names, into the branch `<folder>`
-  is on, and with no branch checked out it fails before it fetches.
+  remote or refspec the command names, and a fetch that succeeds shows no output. A pull keeps only the options written
+  as one word, and drops a value given as a word of its own (`-s ours`). That fetch runs in a new bare repository of its
+  own under `~/.cache`, which it removes however it ends, takes no tags and checks every object against its id; the pull
+  then takes `main` from there, with the options it keeps, into the branch `<folder>` is on, and with no branch checked
+  out it fails before it fetches.
 
   It runs no remote or signing program that the git config of `<folder>` or of `<worktree>` names (`core.sshCommand`,
   `credential.helper`, `remote.<name>.uploadpack`, an `insteadOf` helper, `core.alternateRefsCommand` or `gpg.program`):
   it takes those only from the person's own git config. Those settings count as git resolves them in `<folder>`, so one
   from a conditional include of theirs counts too. A signing program the person doesn't name is git's own default.
   Before it lists anything, it fails with `NO WORKTREE` on stderr and runs no command when git would answer for another
-  folder than `<folder>` or `<worktree>`, by the status command's two looks. It exits 2 then. Before it adds a worktree,
-  it refuses a checkout whose own config holds a conditional include, with `CONDITIONAL INCLUDE` on stderr, or whose
+  folder than `<folder>` or `<worktree>`, by the status command's two looks. It exits 2 then. Before any command but a
+  `log`, it refuses a git dir or common git dir that holds a link at or above a ref, a reflog or a top-level file, with
+  `LINK IN GIT DIR` on stderr, exits 2 and changes nothing: git would write through it. Before it adds a worktree, it
+  refuses a checkout whose own config holds a conditional include, with `CONDITIONAL INCLUDE` on stderr, or whose
   `config.worktree` holds any include, with `WORKTREE INCLUDE`, exits 1 and adds nothing: such an include can name a
   program only the new worktree's git would run. An include of the person's own never stops it.
 
@@ -939,6 +997,18 @@ again before the next gate or baseline.
      mine=("${safe[@]}" --git-dir="$own/git" -C "$own")
      [[ -f $from/.git && ! -L $from/.git && -s $from/.git ]] || fail "NO WORKTREE"
      [[ $("${safe[@]}" -C "$from" rev-parse --show-toplevel) == "$from" ]] || fail "NO WORKTREE"
+     trunk=''
+     for folder in "$root" "$from"; do
+       dir=$("${safe[@]}" -C "$folder" rev-parse --absolute-git-dir 2> /dev/null)
+       common=$("${safe[@]}" -C "$folder" rev-parse --path-format=absolute --git-common-dir 2> /dev/null)
+       trunk=${trunk:-$common} back=''
+       [[ ! -f $dir/gitdir || -L $dir/gitdir ]] || { back=$(< "$dir/gitdir"); } 2> /dev/null
+       [[ $back == /* ]] || back="$dir/$back"
+       [[ $trunk == */.git && $common == "$trunk" && ! -L $folder/.git ]] \
+         && if [[ -d $folder/.git ]]; then [[ $dir == "$folder/.git" && $dir == "$common" ]]
+         else [[ ${dir%/*} == "$trunk/worktrees" && $back == */.git && ${back%/*} -ef $folder ]]; fi \
+         || fail "NO WORKTREE"
+     done
      before=$("${safe[@]}" -C "$from" rev-parse --verify 'HEAD^{commit}') || fail "NO HEAD"
      "${safe[@]}" -C "$from" symbolic-ref -q HEAD > /dev/null || fail "NO BRANCH"
      "${mine[@]}" -c core.sharedRepository=false init --bare --quiet --template= "$own/git" || fail "NO FOLDER"
@@ -988,12 +1058,12 @@ again before the next gate or baseline.
    one, after the fetch, the merge and the pack's import, so one a process still running named meanwhile is off too,
    and it starts no git in a submodule, which stays at the commit it's checked out at. Before it reads anything, it
    fails with `NO WORKTREE` when `.worktrees/<n>` holds no `.git` file of its own, or when git's top-level folder there
-   is another one (`core.worktree`): git would answer for another folder. Exit 0, with nothing printed, means the merge
-   is made: the branch and the
-   worktree are at a commit whose parents are the earlier head and `<main>`, in that order, or still at the earlier head
-   when `<main>` brought nothing in. Any other exit code means no merge was made, and the branch, the index, the files
-   and the merge state are as they were before it, so never run `merge --abort` after it. There are two such ends, told
-   apart by what the script prints:
+   is another one (`core.worktree`): git would answer for another folder. It counts a `.git` file only as the status
+   command does. Exit 0, with nothing printed, means the merge is made: the branch and the worktree are at a commit
+   whose parents are the earlier head and `<main>`, in that order, or still at the earlier head when `<main>` brought
+   nothing in. Any other exit code means no merge was made, and the branch, the index, the files and the merge state are
+   as they were before it, so never run `merge --abort` after it. There are two such ends, told apart by what the script
+   prints:
    - Exactly `CONFLICT`: the two sides conflict. `job.cs move <n> build --conflict --note "conflicts with main"` and go
      to step 4, telling the builder to merge `origin/main` and resolve it.
    - Anything else, with the step that failed named on stderr: this is no conflict, so never make the `--conflict` move
@@ -2103,6 +2173,18 @@ These hold wherever a manual job is, whether `/workshop manual` or `/workshop ru
     [[ -f $folder/.git && ! -L $folder/.git && -s $folder/.git ]] \
       && [[ $(command git --no-pager -C "$folder" rev-parse --show-toplevel 2> /dev/null) == "$folder" ]] \
       || { builtin echo 'NO WORKTREE' >&2; exit 2; }
+    trunk='' asked=$folder
+    for folder in "$(builtin pwd -P)" "$asked"; do
+      dir=$(command git --no-pager -C "$folder" rev-parse --absolute-git-dir 2> /dev/null)
+      common=$(command git --no-pager -C "$folder" rev-parse --path-format=absolute --git-common-dir 2> /dev/null)
+      trunk=${trunk:-$common} back=''
+      [[ ! -f $dir/gitdir || -L $dir/gitdir ]] || { back=$(< "$dir/gitdir"); } 2> /dev/null
+      [[ $back == /* ]] || back="$dir/$back"
+      [[ $trunk == */.git && $common == "$trunk" && ! -L $folder/.git ]] \
+        && if [[ -d $folder/.git ]]; then [[ $dir == "$folder/.git" && $dir == "$common" ]]
+        else [[ ${dir%/*} == "$trunk/worktrees" && $back == */.git && ${back%/*} -ef $folder ]]; fi \
+        || { builtin echo 'NO WORKTREE' >&2; exit 2; }
+    done
     list=$(command git --no-pager -C "$folder" config --name-only --get-regexp '^(filter|hook)\.') || [[ $? -eq 1 ]] \
       || exit 1
     count=${GIT_CONFIG_COUNT:-0}
@@ -2128,7 +2210,7 @@ These hold wherever a manual job is, whether `/workshop manual` or `/workshop ru
   exits 1. A format command that fails is never committed as a fix: leave what it changed uncommitted, and the job
   parks. Before it lists anything, it fails with `NO WORKTREE` and runs no `dotnet format` when `.worktrees/<n>` holds no
   `.git` file of its own, or when git's top-level folder there is another one (`core.worktree`): git would answer for
-  another folder. It exits 2 then.
+  another folder. It counts a `.git` file only as the status command does. It exits 2 then.
 
   That rerun of the merge after a failed check is a merge like any other: make step 7.4's review diff check once the
   checks have run again and right before `job.cs merge <n> --head <head>`.
