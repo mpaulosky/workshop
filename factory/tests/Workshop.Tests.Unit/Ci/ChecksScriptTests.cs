@@ -39,6 +39,10 @@ public sealed class ChecksScriptTests : IDisposable
 	private const string PassedOver = "checks.sh: markdownlint-cli2 passes over a file name with a line break, "
 		+ "so rename this Markdown file: ";
 
+	// How checks.sh starts the line that names a Markdown file whose name leads the linter to another file.
+	private const string InItsPlace = "checks.sh: markdownlint-cli2 would lint another file in place of one whose name "
+		+ "isn't UTF-8, so rename this Markdown file: ";
+
 	// Markdown with a problem the real markdownlint-cli2 reports as MD012.
 	private const string TwoBlankLines = "# Title\n\n\n\nText\n";
 
@@ -1158,6 +1162,60 @@ public sealed class ChecksScriptTests : IDisposable
 		}
 	}
 
+	// Each name is a shell's printf format, with a lint problem in its file, and beside it stands a clean file at the path
+	// the linter reads in its place: one U+FFFD for each sequence that isn't UTF-8, whatever its length. A "|" stands
+	// between two names.
+	[Theory]
+	[InlineData("tracked", @"li\377b.md", "li\uFFFDb.md", @"$'li\377b.md'")]
+	[InlineData("C locale", @"li\377b.md", "li\uFFFDb.md", @"$'li\377b.md'")]
+	[InlineData("beside one git ignores", @"li\377b.md", "li\uFFFDb.md", @"$'li\377b.md'")]
+	[InlineData("unmerged", @"li\377b.md", "li\uFFFDb.md", @"$'li\377b.md'")]
+	[InlineData("tracked", @"li\377b/page.md", "li\uFFFDb/page.md", @"$'li\377b/page.md'")]
+	[InlineData("tracked", @"li\377b.md|li\377c.md", "li\uFFFDb.md|li\uFFFDc.md", @"$'li\377b.md'|$'li\377c.md'")]
+	[InlineData("tracked", @"lié\377\377.md", "lié\uFFFD\uFFFD.md", @"$'lié\377\377.md'")]
+	[InlineData("tracked", @"li\342\200b.md", "li\uFFFDb.md", @"$'li\342\200b.md'")]
+	[InlineData("tracked", @"li\360\237\230b.md", "li\uFFFDb.md", @"$'li\360\237\230b.md'")]
+	[InlineData("tracked", @"li\355\240\200b.md", "li\uFFFD\uFFFD\uFFFDb.md", @"$'li\355\240\200b.md'")]
+	public async Task Checks_MarkdownNameThatIsNotUtf8BesideTheFileTheLinterReads_FailsNamingTheFile(
+		string state, string names, string others, string shown)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(names);
+		ArgumentNullException.ThrowIfNull(others);
+		ArgumentNullException.ThrowIfNull(shown);
+		await RealMarkdownLinterAsync("docs/blogs/**");
+		try
+		{
+			foreach (string name in names.Split('|'))
+			{
+				await WriteByPrintfAsync(name, TwoBlankLines);
+			}
+
+			string ignored = state == "beside one git ignores" ? others + "\n" : "";
+			await CommitAsync(
+				"files", [(".gitignore", ignored), .. others.Split('|').Select(other => (other, "# Title\n"))]);
+			if (state == "unmerged")
+			{
+				await ListOnceForEachStageAsync(names);
+			}
+
+			// Act
+			(int exitCode, string output) = state == "C locale"
+				? await ChecksAsync(locale: "C")
+				: await ChecksWithCdPathAsync();
+
+			// Assert
+			exitCode.Should().Be(1, output);
+			(await StepsAsync()).Should().Contain(("failed", "Markdown"));
+			output.Split('\n').Where(line => line.StartsWith(InItsPlace, StringComparison.Ordinal))
+				.Should().BeEquivalentTo(shown.Split('|').Select(name => InItsPlace + name));
+		}
+		finally
+		{
+			await RemoveNotUtf8EntriesAsync();
+		}
+	}
+
 	[Theory]
 	[InlineData("docs/blogs/page.md")]
 	[InlineData("docs/blogs/a[b].md")]
@@ -1642,12 +1700,38 @@ public sealed class ChecksScriptTests : IDisposable
 		Assert.SkipUnless(made.ExitCode == 0, "This file system refuses a name that isn't UTF-8.");
 	}
 
-	// Removes the files and folders at the tree's root whose names aren't UTF-8, which .NET can't do as it deletes the
-	// tree.
+	// Writes a file whose name is this printf format, which can hold any byte in octal.
+	private async Task WriteByPrintfAsync(string name, string text)
+	{
+		CommandResult made = await new ProcessCommandRunner("sh").RunAsync(
+			[
+				"-c", "file=\"$0/$(printf \"$1\")\" && mkdir -p \"${file%/*}\" && printf '%s' \"$2\" > \"$file\"",
+				Tree, name, text,
+			],
+			TestContext.Current.CancellationToken);
+		Assert.SkipUnless(made.ExitCode == 0, "This file system refuses a name that isn't UTF-8.");
+	}
+
+	// Puts the tracked file whose name is this printf format in git's index once for each stage, as a conflict does.
+	private async Task ListOnceForEachStageAsync(string name)
+	{
+		const string script = """
+			cd "$0" && file="$(printf "$1")" && blob="$(git hash-object "./$file")" &&
+			git update-index --force-remove -- "$file" &&
+			for stage in 1 2 3; do printf '100644 %s %s\t%s\0' "$blob" "$stage" "$file"; done |
+			git update-index -z --index-info && git ls-files -z --unmerged | tr -cd '\0' | wc -c
+			""";
+		CommandResult listed = await new ProcessCommandRunner("sh").RunAsync(
+			["-c", script, Tree, name], TestContext.Current.CancellationToken);
+		listed.Output.Trim().Should().Be("3", listed.Error);
+	}
+
+	// Removes what these tests make at the tree's root whose names aren't UTF-8, all of which start with "li". .NET can't
+	// do that as it deletes the tree.
 	private async Task RemoveNotUtf8EntriesAsync()
 	{
 		await new ProcessCommandRunner("sh").RunAsync(
-			["-c", "LC_ALL=C find \"$0\" -maxdepth 1 -name \"li$(printf '\\377')*\" -exec rm -rf {} +", Tree],
+			["-c", "LC_ALL=C find \"$0\" -mindepth 1 -maxdepth 1 -name 'li*' -exec rm -rf {} +", Tree],
 			CancellationToken.None);
 	}
 
