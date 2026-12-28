@@ -79,7 +79,7 @@ public sealed class GitBranchChangesTests
 		Git(
 			[
 				.. AsStored, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--submodule=short", "--no-renames",
-				"--text", "--src-prefix=a/", "--dst-prefix=b/",
+				"--text", "--src-prefix=a/", "--dst-prefix=b/", "--inter-hunk-context=0",
 				$"origin/main...{Head}", "--", "*.cs", "*.razor",
 			],
 			new CommandResult(0, "--- a/src/UI/Program.cs\n+++ b/src/UI/Program.cs\n@@ -4,0 +5 @@\n+app.Run();\n", string.Empty));
@@ -135,7 +135,7 @@ public sealed class GitBranchChangesTests
 		Git(
 			[
 				.. AsStored, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--submodule=short", "--no-renames",
-				"--text", "--src-prefix=a/", "--dst-prefix=b/",
+				"--text", "--src-prefix=a/", "--dst-prefix=b/", "--inter-hunk-context=0",
 				$"{main}...{Head}", "--", "*.cs", "*.razor",
 			],
 			new CommandResult(0, string.Empty, string.Empty));
@@ -832,6 +832,33 @@ public sealed class GitBranchChangesTests
 		outcome.Value!.Added.Should().Equal(new AddedLine("b/branch.cs", 1, "branch"));
 	}
 
+	// With diff.interHunkContext, git joins nearby hunks and prints the unchanged lines between them, which would give the
+	// lines after them another number, and the next file's lines this file's path.
+	[Fact]
+	public async Task ReadAsync_ConfigJoinsNearbyHunks_ReadsEachLineUnderItsOwnPathAndNumber()
+	{
+		// Arrange
+		using TempDirectory folder = new();
+		ProcessCommandRunner git = new("git");
+		string root = await NewRepositoryAsync(git, folder);
+		string main = await CommitFileAsync(git, root, "a.cs", "one\ntwo\nthree\nfour\nfive");
+		await RealGit(git, root, "checkout", "-b", "branch");
+		await CommitFileAsync(git, root, "a.cs", "one\nTWO\nthree\nFOUR\nfive");
+		await CommitFileAsync(git, root, "b.cs", "second");
+		await RealGit(git, root, "config", "diff.interHunkContext", "5");
+		(await RealGit(git, root, "diff", "-U0", main, "HEAD")).Split('\n')
+			.Should().Contain(" three", "the setting is in force");
+		GitBranchChanges sut = new(git);
+
+		// Act
+		Outcome<BranchChanges> outcome = await sut.ReadAsync(root, main, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().BeNull(outcome.Message);
+		outcome.Value!.Added.Should().Equal(
+			new AddedLine("a.cs", 2, "TWO"), new AddedLine("a.cs", 4, "FOUR"), new AddedLine("b.cs", 1, "second"));
+	}
+
 	// The Gate reads a branch outside the sandbox, and a job's commands can write the worktree's git config, which
 	// names programs git runs by itself: none of them runs, and the read answers as it would without them.
 	[Theory]
@@ -993,7 +1020,7 @@ public sealed class GitBranchChangesTests
 			(Read + $"diff|-z|--name-status|--no-renames|{Diff}|origin/main...", WorktreeGitTests.Variables),
 			(
 				Read + $"diff|-U0|--no-color|{Diff}|--submodule=short|--no-renames|--text|--src-prefix=a/|--dst-prefix=b/"
-					+ "|origin/main...|--|*.cs|*.razor",
+					+ "|--inter-hunk-context=0|origin/main...|--|*.cs|*.razor",
 				WorktreeGitTests.Variables),
 			(Read + "merge-base|origin/main|", WorktreeGitTests.Variables),
 			(Read + "rev-list|--reverse|--no-merges|origin/main..", WorktreeGitTests.Variables),
