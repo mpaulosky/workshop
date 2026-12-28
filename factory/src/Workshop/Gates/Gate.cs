@@ -1147,8 +1147,7 @@ public sealed partial class Gate(
 		// The worktree goes with its test results, so the run's output is kept for the person to read.
 		string log = Path.Combine(folders.Root, "main-tests.log");
 		Directory.CreateDirectory(folders.Root);
-		await File.WriteAllTextAsync(log, checkRun.Output + checkRun.Error, CancellationToken.None)
-			.ConfigureAwait(false);
+		JobJson.WriteText(log, checkRun.Output + checkRun.Error);
 		return Outcome<TestBaseline>.Fail(
 			"Gate.ChecksFailed",
 			$"factory/checks.sh exited with {checkRun.ExitCode} on main, as {WorktreeGit.Shown(log)} shows; fix main first.");

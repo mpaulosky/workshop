@@ -237,7 +237,8 @@ public sealed class JobFolder
 	///   Saves the question <see cref="JobQuestion.Read" /> checked as <c>question.json</c>, replacing the file whole:
 	///   the typed record, never the text it was read from. The question the file already holds is left untouched, so one
 	///   asked again in the same words keeps the time it was first asked. A file that opens but isn't a valid question is
-	///   replaced; one that can't be opened, or a folder in its place, is left as it is.
+	///   replaced; one that can't be opened, a folder in its place or anything else that isn't a plain file, such as a
+	///   named pipe or a link to one, is left as it is, and never waited on.
 	/// </summary>
 	/// <param name="question">The checked question.</param>
 	/// <returns>Whether it's saved, or <c>JobFile.Unwritable</c>, with nothing written.</returns>
@@ -247,7 +248,7 @@ public sealed class JobFolder
 		try
 		{
 			// Opened first, whatever it holds: a move over a file that can't be opened would still replace it.
-			string? held = System.IO.Path.Exists(QuestionPath) ? File.ReadAllText(QuestionPath) : null;
+			string? held = System.IO.Path.Exists(QuestionPath) ? JobJson.ReadPlainText(QuestionPath) : null;
 			if (held is null || !question.Equals(JobQuestion.Read(held).Value))
 			{
 				JobJson.Write(QuestionPath, question, WorkshopJson.Default.JobQuestion);
@@ -267,7 +268,7 @@ public sealed class JobFolder
 	/// </summary>
 	/// <returns>
 	///   The question, or <c>JobFile.Missing</c>, or <c>JobFile.Unreadable</c> when it isn't a valid question, can't be
-	///   opened or is a folder.
+	///   opened, is a folder or isn't a plain file, such as a named pipe or a link to one, which is never waited on.
 	/// </returns>
 	public Outcome<JobQuestion> ReadQuestion()
 	{
@@ -278,7 +279,7 @@ public sealed class JobFolder
 
 		try
 		{
-			Outcome<JobQuestion> read = JobQuestion.Read(File.ReadAllText(QuestionPath));
+			Outcome<JobQuestion> read = JobQuestion.Read(JobJson.ReadPlainText(QuestionPath));
 			return read.Value is null
 				? JobJson.Fail<JobQuestion>(QuestionPath, $"{read.ErrorCode}: {read.Message}")
 				: read;
@@ -341,10 +342,10 @@ public sealed class JobFolder
 	public void WriteGate(GateReport report, string log, string? summary)
 	{
 		Directory.CreateDirectory(Path);
-		File.WriteAllText(GateLogPath, log);
+		JobJson.WriteText(GateLogPath, log);
 		if (summary is not null)
 		{
-			File.WriteAllText(GateSummaryPath, summary);
+			JobJson.WriteText(GateSummaryPath, summary);
 		}
 
 		JobJson.Write(GatePath, report, WorkshopJson.Default.GateReport);
@@ -643,7 +644,7 @@ public sealed class JobFolder
 	/// <summary>
 	///   Reads the job's Markdown and JSON files other than <c>job.json</c>, in name order: what a person reads of the job.
 	///   The diff, the gate's log and the shots aren't among them, and neither is a <c>question.json</c> that can't be
-	///   opened.
+	///   opened or isn't a plain file, such as a named pipe or a link to one, which is never waited on.
 	/// </summary>
 	/// <returns>Each file's name and text.</returns>
 	public IReadOnlyList<JobFile> ReadTextFiles()
@@ -664,7 +665,8 @@ public sealed class JobFolder
 	{
 		try
 		{
-			return new JobFile(name, File.ReadAllText(System.IO.Path.Combine(Path, name)));
+			string path = System.IO.Path.Combine(Path, name);
+			return new JobFile(name, name == QuestionFile ? JobJson.ReadPlainText(path) : File.ReadAllText(path));
 		}
 		catch (Exception exception) when (name == QuestionFile
 			&& exception is IOException or UnauthorizedAccessException)

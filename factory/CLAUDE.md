@@ -197,9 +197,12 @@
   `JobFile.Unwritable` (`<path> can't be written: <why>`) and leaves it as it was, while a file that opens but isn't a
   valid question is replaced; and a move, resume, merge or sync that can't delete it still finishes and exits 0, with
   one line in `Pipeline.CommentWarning` (`Job <issue> is at <stage>, but its question.json wasn't deleted:
-  JobFile.Unwritable: <path> can't be deleted: <why>`), so the person removes it by hand. Every file `JobJson.Write` and
-  `JobFolder.WriteAnswer` save goes first to a new file beside it with an unpredictable name ending in `.tmp`
-  (`JobJson.WriteText`), so a link an agent plants is never written through, and a save that fails removes that file.
+  JobFile.Unwritable: <path> can't be deleted: <why>`), so the person removes it by hand. One that isn't a plain file,
+  such as a named pipe or a link to one, counts as one that can't be opened, and is never waited on. Every file
+  `JobJson.Write` and `JobFolder.WriteAnswer` save goes first to a new file beside it with an unpredictable name ending
+  in `.tmp` (`JobJson.WriteText`), so a link an agent plants is never written through, and a save that fails removes that
+  file. `gate.log`, `gate.md`, `factory/jobs/main-tests.log` and `factory/jobs/dashboard.html` are written through
+  `JobJson.WriteText` too.
 - `job.cs lessons` shows the test gaps reviews found, kept over all jobs in `factory/jobs/test-lessons.json`
   (`TestLessons`, through `Pipeline`): `{ "lessons": [ { "text", "jobs", "lastAdded" } ] }`, where `jobs` holds each
   job's issue once and `lastAdded` is when the last one was added. A finding in the `code` reviewer's answer may carry a

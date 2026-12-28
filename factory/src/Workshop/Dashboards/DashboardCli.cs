@@ -129,8 +129,8 @@ public sealed class DashboardCli(
 		string page = folders.DashboardPath;
 		string html = DashboardPage.Render(
 			repository, jobs, time.GetUtcNow(), live: false, gitHubRepository: gitHubRepository);
-		await File.WriteAllTextAsync(page, html, cancellationToken)
-			.ConfigureAwait(false);
+		cancellationToken.ThrowIfCancellationRequested(); // WriteText takes no token.
+		JobJson.WriteText(page, html);
 		await output.WriteLineAsync($"DASHBOARD {page}".AsMemory(), cancellationToken).ConfigureAwait(false);
 		return 0;
 	}

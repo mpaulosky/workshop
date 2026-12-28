@@ -11,6 +11,10 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 
+using Microsoft.Win32.SafeHandles;
+
+using Workshop.Costs;
+
 namespace Workshop.Jobs;
 
 /// <summary>
@@ -48,6 +52,55 @@ internal static class JobJson
 	internal static Outcome<T> Fail<T>(string path, string why)
 	{
 		return Outcome<T>.Fail(Unreadable, $"{path} can't be read: {why}");
+	}
+
+	// Reads a file whose name an agent could have planted something else at. One that isn't a plain file, or a link to
+	// one, fails as one that can't be opened does, before it's read: a read of a named pipe waits for a writer.
+	internal static string ReadPlainText(string path)
+	{
+		RefuseUnlessPlain(path);
+		return File.ReadAllText(path);
+	}
+
+	// Opened for reading and writing, though nothing is written: opening a pipe only to read it waits for a writer. The
+	// open follows a link, so the handle tells what the read would get.
+	private static void RefuseUnlessPlain(string path)
+	{
+		try
+		{
+			using SafeFileHandle handle = File.OpenHandle(
+				path, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete);
+			if (handle.Type == FileHandleType.RegularFile)
+			{
+				return;
+			}
+		}
+		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+		{
+			// Most often a file its user may only read. An empty one can't be told from a pipe, so it's refused too.
+			if (HasContent(path))
+			{
+				return;
+			}
+
+			throw;
+		}
+
+		throw new IOException("It isn't a plain file.");
+	}
+
+	// Whether the file, or the one a link leads to, has a length, which a pipe never has. Asking opens nothing.
+	private static bool HasContent(string path)
+	{
+		try
+		{
+			// A link's Length is its own, not its target's.
+			return new FileInfo(JobCosts.RealPath(path)).Length > 0;
+		}
+		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+		{
+			return false;
+		}
 	}
 
 	internal static void Write<T>(string path, T value, JsonTypeInfo<T> type)
