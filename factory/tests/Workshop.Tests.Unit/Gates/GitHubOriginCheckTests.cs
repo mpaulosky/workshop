@@ -52,12 +52,27 @@ public sealed class GitHubOriginCheckTests : IAsyncLifetime, IDisposable
 
 	public ValueTask DisposeAsync()
 	{
+		Dispose();
 		return ValueTask.CompletedTask;
 	}
 
 	public void Dispose()
 	{
 		_folder.Dispose();
+	}
+
+	[Fact]
+	public async Task DisposeAsync_InitializedInstance_DeletesItsTemporaryFolder()
+	{
+		// Arrange
+		GitHubOriginCheckTests instance = new();
+		await instance.InitializeAsync();
+
+		// Act
+		await instance.DisposeAsync();
+
+		// Assert
+		Directory.Exists(instance._folder.Path).Should().BeFalse();
 	}
 
 	[Fact]
