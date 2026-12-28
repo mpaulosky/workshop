@@ -606,7 +606,7 @@ public sealed class ChecksScriptTests : IDisposable
 
 	// The linters are stand-ins that keep the files they're handed, and fail on an argument that is no file, or on other
 	// options than their own. The last row's repository has every linter's settings and no file for any of them.
-	// The Markdown row leaves out the name with a line break, which fails its step, and has one with a backslash and an n.
+	// The Markdown row leaves out the name with a line break, which fails its step, and has one with a backslash and "n".
 	[Theory]
 	[InlineData("markdownlint-cli2", "", ".md", "")]
 	[InlineData("html-validate", "", ".html", "")]
