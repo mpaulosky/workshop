@@ -66,11 +66,14 @@ public sealed class GitBranchChanges(ICommandRunner git) : IBranchChanges
 		// commits, whatever diff.submodule says, so no diff is started in one.
 		// --text prints a file's lines though an attribute turns its diff off, which a committed .gitattributes can do,
 		// and the two prefixes are the ones GitDiff expects, whatever diff.dstPrefix and diff.noprefix say.
+		// --inter-hunk-context=0 keeps nearby hunks apart, whatever diff.interHunkContext says, since a joined hunk holds
+		// the unchanged lines between them, which GitDiff doesn't expect.
 		CommandResult lines = await ObjectsAsync(
 			worktree,
 			[
 				"diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--submodule=short", "--no-renames",
-				"--text", "--src-prefix=a/", "--dst-prefix=b/", $"{main}...{judged}", "--", "*.cs", "*.razor",
+				"--text", "--src-prefix=a/", "--dst-prefix=b/", "--inter-hunk-context=0", $"{main}...{judged}", "--",
+				"*.cs", "*.razor",
 			],
 			cancellationToken).ConfigureAwait(false);
 		if (lines.ExitCode != 0)
