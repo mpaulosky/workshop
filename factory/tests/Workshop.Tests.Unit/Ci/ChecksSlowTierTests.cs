@@ -150,6 +150,9 @@ public sealed class ChecksSlowTierTests : IDisposable
 	// The TMPDIR checks.sh is started with.
 	private string Temporary => Path.Combine(_scratch.Path, "temporary");
 
+	// The empty folder of six letters among the old leftovers.
+	private string EmptyLeftover => Path.Combine(Temporary, "abcdef");
+
 	public void Dispose()
 	{
 		_scratch.Dispose();
@@ -461,7 +464,8 @@ public sealed class ChecksSlowTierTests : IDisposable
 		// Assert
 		exitCode.Should().Be(0, output + errors);
 		output.Split('\n')[0].Should().Be(first);
-		Directory.EnumerateFileSystemEntries(Temporary).Should().HaveCount(files.Length);
+		Directory.EnumerateFileSystemEntries(Temporary).Should().HaveCount(files.Length + 1);
+		Directory.Exists(EmptyLeftover).Should().BeTrue();
 		foreach (string file in files)
 		{
 			File.Exists(file).Should().BeTrue(file);
@@ -880,7 +884,7 @@ public sealed class ChecksSlowTierTests : IDisposable
 	}
 
 	// One leftover of each name the sweep removes, last changed 2 hours and 5 minutes ago. Returns the file each one is
-	// or holds.
+	// or holds, so nothing for EmptyLeftover, which holds none.
 	private async Task<string[]> OldLeftoversAsync()
 	{
 		string[] folders =
@@ -896,9 +900,10 @@ public sealed class ChecksSlowTierTests : IDisposable
 			await File.WriteAllTextAsync(file, "kept", TestContext.Current.CancellationToken);
 		}
 
+		Directory.CreateDirectory(EmptyLeftover);
 		DateTime old = DateTime.UtcNow.AddMinutes(-125);
 		File.SetLastWriteTimeUtc(coverage, old);
-		foreach (string folder in folders)
+		foreach (string folder in folders.Append(EmptyLeftover))
 		{
 			Directory.SetLastWriteTimeUtc(folder, old);
 		}
