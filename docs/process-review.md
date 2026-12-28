@@ -131,9 +131,9 @@ a link from a later bug to the job that caused it. Those would be Workshop issue
 
 ## Replay trial: Fable and Opus builders
 
-**Status:** #370 is done. The other nine Opus builds have finished, and none of the nine has been checked or graded. The
-build for #303 stopped before writing anything, since it needed GitHub, which a replay can't reach. Those nine weren't
-screened by Stage 1, and none was swapped out.
+**Status:** Done. Nine of the ten pairs were built, checked and graded. #303 dropped out: its build stopped before
+writing anything, since it needed GitHub, which a replay can't reach. The triage screen of Stage 1 was skipped, and no
+job was swapped out. The person decided to route high-risk builders to Opus.
 
 ### Question
 
@@ -229,6 +229,26 @@ tokens, plus the grading.
 
 Both builds share the same two points (step 6 doesn't wait for an answer; `ADOPTING.md` lacks `needs-triage`), so the
 grade differences are reviewer variation.
+
+### Results: the nine pairs
+
+| Over nine job pairs | Fable | Opus |
+| --- | --- | --- |
+| Critical findings | 14 | 12 |
+| Warnings | 13 | 12 |
+| Advisories | 17 | 13 |
+| `factory/checks.sh` first time | all pass | all pass |
+| Builder cost (the four pairs with a Fable cost) | $8.32 | $4.72 |
+
+Limits: each diff was graded once, Opus did worse on #315 and #516, #303 dropped out, the triage screen and the test
+lessons were skipped, and unmet acceptance criteria weren't counted apart. So the decision rule above was not fully
+checked.
+
+### Decision: Opus for high-risk builders
+
+The person chose to make the change anyway: `routing.builder.high` is `opus` in `factory/config.json` and
+`seed/factory/config.json` (#619). The repositories the Workshop is applied to keep their own `factory/config.json`,
+so they don't change with this.
 
 ## References
 

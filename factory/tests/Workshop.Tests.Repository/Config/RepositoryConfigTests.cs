@@ -465,4 +465,204 @@ public sealed class RepositoryConfigTests
 		rows.Should().ContainSingle()
 			.Which.Should().Equal("needs-triage", "d4c5f9", "Maintainer needs to evaluate this issue");
 	}
+
+	// Without the key each builder would run on the model its agent file names, so the loaded models are compared whole:
+	// a missing routing.builder fails here too.
+	[Theory]
+	[InlineData("factory/config.json")]
+	[InlineData("seed/factory/config.json")]
+	public void Load_TheRepositorysAndTheSeedsConfig_RouteEveryBuilderToOpus(string file)
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), file);
+
+		// Act
+		Outcome<WorkshopConfig> outcome = WorkshopConfig.Load(path);
+
+		// Assert
+		outcome.ErrorCode.Should().BeNull();
+		outcome.Value!.Routing.Builder.Should().Be(new BuilderModels("opus", "opus", "opus"));
+	}
+
+	private const string BuilderParagraph =
+		"Intake and approver run on Opus. The builder runs on Opus too, for a high-risk job as for any other: in a "
+		+ "blind replay of nine high-risk jobs, first builds on Opus had 12 critical findings against 14 on Fable, and "
+		+ "cost $4.72 against $8.32 over the four pairs with a Fable cost. Each diff was graded once and the trial's "
+		+ "decision rule wasn't fully checked, so the change is a person's choice. The spec-writer runs on Sonnet for a "
+		+ "low-risk test-fix or refactor job, whose spec names tests that already exist or code whose behavior doesn't "
+		+ "change, and on Opus for every other job.";
+
+	// Fable may stand in the rest of the document only as an alias and in the price table: any other mention could say
+	// a high-risk job's builder still runs on it.
+	[Fact]
+	public void WorkshopDoc_ModelsAndRouting_SaysHighRiskBuildersRunOnOpusAndWhy()
+	{
+		// Arrange
+		const string file = "factory/docs/workshop.md";
+		const string opening = "Intake and approver run on Opus.";
+		const string next = "The table lives in `factory/config.json` under `routing`, as model aliases";
+		const string aliases = "as model aliases (`haiku`, `sonnet`, `opus`, `fable`)";
+		const string price = "| `claude-fable-5-2` | 8 | 40 | 10 | 16 | 0.20 |";
+
+		// Act
+		string[] lines = ReadLines(file);
+		string document = Collapse(string.Join('\n', lines));
+		string[] section = Paragraphs(SectionAt(lines, "## Models and routing"));
+		string rest = document.Replace(BuilderParagraph, "", StringComparison.Ordinal);
+
+		// Assert
+		section.Where(paragraph => paragraph.StartsWith(opening, StringComparison.Ordinal))
+			.Should().Equal(BuilderParagraph);
+		CountOf(document, opening).Should().Be(1, "the paragraph stands once in the whole document");
+		section.SkipWhile(paragraph => paragraph != BuilderParagraph).ElementAt(1)
+			.Should().StartWith(next, "no exception to the paragraph follows it as one of its own");
+		CountOf(rest, aliases).Should().Be(1);
+		lines.Count(line => line == price).Should().Be(1);
+		CountOf(rest, "fable", StringComparison.OrdinalIgnoreCase)
+			.Should().Be(2, "only the alias and the price row may name it outside the paragraph");
+	}
+
+	private const string ProcessReview = "docs/process-review.md";
+
+	private const string TrialHeading = "## Replay trial: Fable and Opus builders";
+
+	private const string FirstResultsHeading = "### Results: #370 (2026-12-27)";
+
+	private const string NinePairsHeading = "### Results: the nine pairs";
+
+	private const string ReferencesHeading = "## References";
+
+	private static readonly string[] NinePairsTable =
+	[
+		"| Over nine job pairs | Fable | Opus |",
+		"| --- | --- | --- |",
+		"| Critical findings | 14 | 12 |",
+		"| Warnings | 13 | 12 |",
+		"| Advisories | 17 | 13 |",
+		"| `factory/checks.sh` first time | all pass | all pass |",
+		"| Builder cost (the four pairs with a Fable cost) | $8.32 | $4.72 |",
+	];
+
+	// The #370 results, as they were written before the other nine pairs were graded.
+	private const string FirstResults =
+		"| | Fable | Opus | | --- | --- | --- | | Critical findings | 0 | 0 | | Security review | 1 warning | 1 advisory "
+		+ "| | Code review | 1 advisory | none | | Unmet or untested criteria | not yet checked | not yet checked | "
+		+ "| `checks.sh` and `apply.test.sh` (472) | pass | pass | | Build time | about 15 min | about 9 min | "
+		+ "| Builder cost | $1.45 | $0.94 (about $0.72 with 5-minute cache writes) | Both builds share the same two "
+		+ "points (step 6 doesn't wait for an answer; `ADOPTING.md` lacks `needs-triage`), so the grade differences are "
+		+ "reviewer variation.";
+
+	[Fact]
+	public void ProcessReview_ReplayTrial_RecordsTheNinePairsResults()
+	{
+		// Arrange & Act
+		string[] lines = ReadLines(ProcessReview);
+		string[] trial = SectionAt(lines, TrialHeading);
+		string[] results = Between(lines, NinePairsHeading, ReferencesHeading);
+
+		// Assert
+		trial.Should().Contain(NinePairsHeading, "the results belong to the trial");
+		Collapse(string.Join('\n', Between(lines, FirstResultsHeading, NinePairsHeading))).Should().Be(FirstResults);
+		results.SkipWhile(string.IsNullOrWhiteSpace).TakeWhile(IsTableRow).Should().Equal(NinePairsTable);
+		results.Count(IsTableRow).Should().Be(NinePairsTable.Length, "the results are one table");
+		lines.Count(line => line == NinePairsTable[0]).Should().Be(1);
+	}
+
+	// Everything after the table up to the next section, so a sentence that takes the decision back fails it.
+	[Fact]
+	public void ProcessReview_ReplayTrial_RecordsTheLimitsAndTheDecision()
+	{
+		// Arrange
+		const string heading = "### Decision: Opus for high-risk builders";
+		const string limits =
+			"Limits: each diff was graded once, Opus did worse on #315 and #516, #303 dropped out, the triage screen and "
+			+ "the test lessons were skipped, and unmet acceptance criteria weren't counted apart. So the decision rule "
+			+ "above was not fully checked.";
+		const string decision =
+			"The person chose to make the change anyway: `routing.builder.high` is `opus` in `factory/config.json` and "
+			+ "`seed/factory/config.json` (#619). The repositories the Workshop is applied to keep their own "
+			+ "`factory/config.json`, so they don't change with this.";
+
+		// Act
+		string[] lines = ReadLines(ProcessReview);
+		string[] afterTable = Between(lines, NinePairsTable[^1], ReferencesHeading);
+
+		// Assert
+		Paragraphs(afterTable).Should().Equal(limits, heading, decision);
+		Between(lines, NinePairsHeading, ReferencesHeading).Should().ContainSingle(line => line == heading);
+	}
+
+	[Fact]
+	public void ProcessReview_ReplayTrial_StatusSaysItIsGradedAndDecided()
+	{
+		// Arrange
+		const string status =
+			"**Status:** Done. Nine of the ten pairs were built, checked and graded. #303 dropped out: its build stopped "
+			+ "before writing anything, since it needed GitHub, which a replay can't reach. The triage screen of Stage 1 "
+			+ "was skipped, and no job was swapped out. The person decided to route high-risk builders to Opus.";
+
+		// Act
+		string[] lines = ReadLines(ProcessReview);
+
+		// Assert
+		Paragraphs(Between(lines, TrialHeading, "### Question")).Should().Equal(status);
+		CountOf(string.Join('\n', lines), "**Status:**").Should().Be(1, "the document has one status");
+	}
+
+	private static string[] ReadLines(string file) =>
+		File.ReadAllLines(Path.Combine(RepositoryRoot.Find(), file));
+
+	private static bool IsTableRow(string line) => line.TrimStart() is ['|', ..];
+
+	// The lines after the one line that is exactly this heading, up to the next "## " heading.
+	private static string[] SectionAt(string[] lines, string heading) =>
+		[.. lines[(IndexOfOnly(lines, heading) + 1)..]
+			.TakeWhile(line => !line.StartsWith("## ", StringComparison.Ordinal))];
+
+	// The lines between two lines that each stand once in the document, in this order.
+	private static string[] Between(string[] lines, string from, string to)
+	{
+		int start = IndexOfOnly(lines, from);
+		int end = IndexOfOnly(lines, to);
+		end.Should().BeGreaterThan(start, $"\"{to}\" comes after \"{from}\"");
+		return lines[(start + 1)..end];
+	}
+
+	private static int IndexOfOnly(string[] lines, string whole)
+	{
+		lines.Count(line => line == whole).Should().Be(1, $"\"{whole}\" stands once in the document");
+		return Array.IndexOf(lines, whole);
+	}
+
+	// The blocks between blank lines, each with every run of whitespace as one space.
+	private static string[] Paragraphs(string[] lines)
+	{
+		List<string> paragraphs = [];
+		string current = "";
+		foreach (string line in lines.Append(""))
+		{
+			if (!string.IsNullOrWhiteSpace(line))
+			{
+				current += "\n" + line;
+			}
+			else if (current.Length > 0)
+			{
+				paragraphs.Add(Collapse(current));
+				current = "";
+			}
+		}
+
+		return [.. paragraphs];
+	}
+
+	private static int CountOf(string text, string part, StringComparison comparison = StringComparison.Ordinal)
+	{
+		int count = 0;
+		for (int at = text.IndexOf(part, comparison); at >= 0; at = text.IndexOf(part, at + part.Length, comparison))
+		{
+			count++;
+		}
+
+		return count;
+	}
 }
