@@ -1260,13 +1260,13 @@ Each step is one small issue and PR, in this order:
   untrusted text and can message each other, and this one has a shell but decides nothing: the lead runs every script
   that moves, gates or merges a job, makes every move, asks the person at every escalation and starts every other agent
   (intake, the spec-writer, the spec reviewer, the researcher, the reviewers, the approver), so no verdict passes
-  through a teammate. That it runs no `job.cs` or `gate.cs` is a rule in its instructions, not a limit anything holds it
-  to. A teammate lasts one builder run: the lead acts on its first `done` message and has it shut down, waiting until it
-  ended, before the job moves on, so none is left at Review or Approve; the Gate judges the commits, whatever that
-  answer claims, and the lead merges only the head the reviewers saw. A go-ahead still counts only when the person types
-  it to `/workshop` in the lead's session. The lead takes the checkout turn (`job.cs turn`) around the steps that change
-  the main checkout, so a second run can't overlap it. Agent teams are experimental and cost a session per builder run,
-  so `/workshop run` stays the default.
+  through a teammate. That it runs no `job.cs` or `gate.cs` but `gate.cs -- --long-lines` is a rule in its instructions,
+  not a limit anything holds it to. A teammate lasts one builder run: the lead acts on its first `done` message and has
+  it shut down, waiting until it ended, before the job moves on, so none is left at Review or Approve; the Gate judges
+  the commits, whatever that answer claims, and the lead merges only the head the reviewers saw. A go-ahead still counts
+  only when the person types it to `/workshop` in the lead's session. The lead takes the checkout turn (`job.cs turn`)
+  around the steps that change the main checkout, so a second run can't overlap it. Agent teams are experimental and
+  cost a session per builder run, so `/workshop run` stays the default.
 - **Everything is checked locally before a push**, decided 2026-12-06: lints, build and tests run in the gate, and the
   branch is pushed only when they pass.
 - **Test-first**, decided 2026-12-06: see "Test-first".

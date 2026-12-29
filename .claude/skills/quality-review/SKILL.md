@@ -55,9 +55,10 @@ and once with the changed ones, on the model the job used:
    on, or one at a fixed path, which another user of the machine could have made first. Save each version of the agent's
    file, without its frontmatter, in it, outside the sandbox too. When the review is done, remove the folder with
    `command rm -rf -- <its path>`, also outside the sandbox.
-2. For an agent that reads the code (intake, spec), check out the commit before the job's pull request merged (`git
-   worktree add --detach <dir> <merge commit>^`) and copy the job's input files into it. A reviewer or approver reads
-   `review.diff` and the job's files, and needs no checkout.
+2. For an agent that reads the code (intake, spec), check out the commit before the job's pull request merged in a
+   folder of its own inside step 1's private folder (`git worktree add --detach <step 1's folder>/<issue> <merge
+   commit>^`) and copy the job's input files into that checkout, both outside the sandbox. Never put either anywhere
+   else. A reviewer or approver reads `review.diff` and the job's files, and needs no checkout.
 3. Spawn one agent per job and version. Whatever the step, spawn the step's own agent, such as `workshop-approver` for
    the approver, and never a general-purpose one: the saved file has no frontmatter, so only the agent you spawn limits
    the tools, to the ones that step's own agent file lists. So a replayed intake, spec-writer, reviewer or approver has
