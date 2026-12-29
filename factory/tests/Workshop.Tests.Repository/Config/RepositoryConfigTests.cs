@@ -773,8 +773,8 @@ public sealed class RepositoryConfigTests
 	private const string TeammateSender =
 		"SendMessage to \"job-6\" from a teammate refused: only the lead messages a job. " + TeamGeneralReason;
 
-	// The bug: a Claude counted as the lead for carrying neither of two flags, so a release that renames them would let
-	// a teammate message another job's.
+	// The bug: a Claude counted as the lead for carrying neither of two flags, so a release that renames them would
+	// let a teammate message another job's.
 	[Theory]
 	[InlineData("a teammate with renamed flags")]
 	[InlineData("no records folder")]
@@ -1089,7 +1089,8 @@ public sealed class RepositoryConfigTests
 		}
 		else if (kept.Length > 0)
 		{
-			TeamMessageHook.TextOf(Path.Combine(hook.Records, kept[0])).Should().Be(kept[0] == "notes" ? "mine\n" : "600 777\n");
+			TeamMessageHook.TextOf(Path.Combine(hook.Records, kept[0])).Should().Be(
+				kept[0] == "notes" ? "mine\n" : "600 777\n");
 		}
 	}
 
@@ -1394,7 +1395,8 @@ public sealed class RepositoryConfigTests
 		// The names in a folder, none when it's missing.
 		public static string[] EntriesOf(string folder) => !Directory.Exists(folder)
 			? []
-			: [.. Directory.GetFileSystemEntries(folder).Select(entry => Path.GetFileName(entry)).Order(StringComparer.Ordinal)];
+			: [.. Directory.GetFileSystemEntries(folder)
+				.Select(entry => Path.GetFileName(entry)).Order(StringComparer.Ordinal)];
 
 		public static string TextOf(string file) => File.ReadAllText(file);
 
