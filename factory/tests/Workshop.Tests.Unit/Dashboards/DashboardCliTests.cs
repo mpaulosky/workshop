@@ -1139,7 +1139,8 @@ public sealed class DashboardCliTests : IDisposable
 					await stream.WriteAsync(Chunk, _stop.Token);
 				}
 			}
-			catch (Exception exception) when (exception is IOException or OperationCanceledException or ObjectDisposedException)
+			catch (Exception exception)
+				when (exception is IOException or OperationCanceledException or ObjectDisposedException)
 			{
 				// The server closed the connection, or the test is done with it.
 			}

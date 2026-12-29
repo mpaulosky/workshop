@@ -310,8 +310,8 @@ public sealed class DashboardCli(
 		await RespondAsync(response, HttpStatusCode.OK, "text/html", page, head, cancellationToken).ConfigureAwait(false);
 	}
 
-	// Reads the body before it answers: closing a connection with bytes unread breaks it, and the client loses the answer.
-	// Not the other way round, since HttpListener gives no chunked body once the answer was written.
+	// Reads the body before it answers: closing a connection with bytes unread breaks it, and the answer is lost. Not the
+	// other way round, since HttpListener gives no chunked body once the answer was written.
 	private async Task RefuseAsync(HttpListenerContext context, CancellationToken cancellationToken)
 	{
 		try
