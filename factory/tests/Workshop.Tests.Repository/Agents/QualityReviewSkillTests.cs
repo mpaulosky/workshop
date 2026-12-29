@@ -163,10 +163,10 @@ public sealed class QualityReviewSkillTests
 			+ "When the add fails, stop that job's replay: copy nothing, spawn no agent for it and tell the person. Then "
 			+ "copy the job's input files from `factory/jobs/<issue>/` into that checkout, outside the sandbox. A job's "
 			+ "commands can write that folder, so copy only regular files, each with `command cp -P`, and never follow a "
-			+ "link. Before the copy, check that neither `factory/jobs` nor the job's folder is a link and that each file is "
-			+ "a regular file and no link, and after it check each copy the same way. When a check or a copy fails, stop that "
-			+ "job's replay: spawn no agent for it and tell the person. Never put the checkout or the copies anywhere else. A "
-			+ "reviewer or approver reads `review.diff` and the job's files, and needs no checkout.");
+			+ "link. Before the copy, check that neither `factory/jobs` nor the job's folder is a link and that each file "
+			+ "is a regular file and no link, and after it check each copy the same way. When a check or a copy fails, stop "
+			+ "that job's replay: spawn no agent for it and tell the person. Never put the checkout or the copies anywhere else. "
+			+ "A reviewer or approver reads `review.diff` and the job's files, and needs no checkout.");
 	}
 
 	// Git keeps a record of each checkout in the repository, so a folder removed first leaves records behind, and the
@@ -199,8 +199,9 @@ public sealed class QualityReviewSkillTests
 		skill.Should().NotContain("Remove the checkouts when you're done.").And.NotContain("git worktree");
 	}
 
-	// The two commands, exactly as the skill writes them, run for a folder outside a checkout whose `.git` a job's commands
-	// could have written: programs its config names, and replace refs and grafts that make git read another commit or file.
+	// The two commands, exactly as the skill writes them, run for a folder outside a checkout whose `.git` a job's
+	// commands could have written: programs its config names, and replace refs and grafts that make git read another
+	// commit or file.
 	[Theory]
 	[InlineData("plain", "replay")]
 	[InlineData("space", "John Smith/replay")]

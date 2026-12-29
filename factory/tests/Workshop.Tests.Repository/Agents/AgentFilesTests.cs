@@ -1708,8 +1708,8 @@ public sealed partial class AgentFilesTests
 			+ "`critical` and `warning` finding, every reviewer's, is marked `specForbidsFix` and is a missing test, the job "
 			+ "goes to the spec-writer first, unless it's a manual job, its go-ahead holds or it has no send-back for tests "
 			+ "left. When the job's go-ahead holds and no `critical` or `warning` finding is marked `specForbidsFix` or "
-			+ "`needsSpec`, a person is asked first. When the job's push is held (`held` in `gate.json`) and no `critical` or "
-			+ "`warning` finding is marked `specForbidsFix` or `needsSpec`, a person is asked first too. Step 7.1 of "
+			+ "`needsSpec`, a person is asked first. When the job's push is held (`held` in `gate.json`) and no `critical` "
+			+ "or `warning` finding is marked `specForbidsFix` or `needsSpec`, a person is asked first too. Step 7.1 of "
 			+ "`/workshop` can still ask a person before the approver when the job didn't come for its rulings, as for a job "
 			+ "that changes a `humanPaths` file with no go-ahead where a person reviews, or one stopped earlier with no new "
 			+ "go-ahead. Your job is to make sure they see it.");
