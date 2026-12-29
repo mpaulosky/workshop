@@ -54,9 +54,10 @@ namespace Workshop.Config;
 /// </param>
 /// <param name="ReadInFull">
 ///   The files <c>/workshop</c> has the spec-writer, the spec reviewer, the builder and the code, security, UI and UX
-///   reviewers read in full before they work, as paths from the repository's root; optional. A blank entry is
-///   refused, and so is one that is rooted, has a <c>..</c> part, or holds a line break, a hidden character,
-///   <c>&lt;</c> or <c>&gt;</c>.
+///   reviewers read in full before they work, as paths from the repository's root; optional. <c>job.cs files</c> hands
+///   them over. A blank entry is refused, and so is one that starts with <c>~</c>, a slash, a backslash or a drive
+///   letter or has a <c>..</c> part, whatever spaces stand at its ends, and one that holds a line break, a hidden
+///   character, <c>&lt;</c> or <c>&gt;</c>.
 /// </param>
 public sealed record WorkshopConfig(
 	int Concurrency,
@@ -141,11 +142,18 @@ public sealed record WorkshopConfig(
 			return Outcome<WorkshopConfig>.Fail("Config.Missing", $"There's no Workshop config at {path}.");
 		}
 
+		return Read(File.ReadAllBytes(path), path);
+	}
+
+	// The same for a file's bytes already read, so what was judged is what is loaded: path only names it in a refusal.
+	internal static Outcome<WorkshopConfig> Read(byte[] content, string path)
+	{
 		WorkshopConfig? config;
 		bool nullByIssue;
 		try
 		{
-			string json = File.ReadAllText(path);
+			using StreamReader reader = new(new MemoryStream(content));
+			string json = reader.ReadToEnd();
 			config = JsonSerializer.Deserialize(json, WorkshopJson.Default.WorkshopConfig);
 			nullByIssue = HasNullIssueMustName(json);
 		}
@@ -263,8 +271,8 @@ public sealed record WorkshopConfig(
 
 		if (config.ReadInFull is { } listed && !listed.All(IsSafeInPrompt))
 		{
-			return "readInFull needs paths inside the repository: none may be rooted, have a .. part, or hold a line break, "
-				+ "a hidden character, < or >";
+			return "readInFull needs paths inside the repository: none may start with ~, a slash, a backslash or a drive "
+				+ "letter, have a .. part, or hold a line break, a hidden character, < or >";
 		}
 
 		ReviewRouting? routing = config.Routing;
@@ -297,12 +305,16 @@ public sealed record WorkshopConfig(
 			?? config.Ci?.FindProblem();
 	}
 
-	// An entry goes into an agent's prompt, on a line of its own between <files> and </files>: it may lead neither out of
-	// the repository nor out of that block. The checks are on its text alone, never on the disk.
+	// An entry goes into an agent's prompt, on a line of its own between <files> and </files>. This judges its text
+	// alone, on every system the same: it neither names a place outside the repository nor breaks out of that block. The
+	// spaces at its ends can't hide what it starts with or a .. part. It never looks at the disk: whether a link leads an
+	// entry out of the repository is judged where the list is handed over, by job.cs files.
 	private static bool IsSafeInPrompt(string file)
 	{
-		return !Path.IsPathRooted(file)
-			&& !file.Replace('\\', '/').Split('/').Contains("..")
+		string path = file.Trim();
+		return path[0] is not ('~' or '/' or '\\')
+			&& !(path.Length > 1 && char.IsAsciiLetter(path[0]) && path[1] == ':')
+			&& !path.Replace('\\', '/').Split('/').Contains("..")
 			&& !HiddenText.IsIn(file)
 			&& !file.Contains('<', StringComparison.Ordinal)
 			&& !file.Contains('>', StringComparison.Ordinal);

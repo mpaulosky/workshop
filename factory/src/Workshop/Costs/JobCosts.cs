@@ -217,8 +217,15 @@ public sealed class JobCosts(string repositoryRoot, string projectsFolder, Price
 	// target's name isn't UTF-8: .NET reads U+FFFD in it, which names another file or none.
 	internal static string RealPath(string path)
 	{
+		return new FileInfo(path).LinkTarget is null ? path : RealPlace(path, at => new FileInfo(at).LinkTarget);
+	}
+
+	// The real place of anything at this path, or of nothing there: the links in the folders above it are followed too,
+	// the same way. linkTarget gives where the link at a path leads as written, or null where none stands.
+	internal static string RealPlace(string path, Func<string, string?> linkTarget)
+	{
 		int links = 0;
-		return new FileInfo(path).LinkTarget is null ? path : Follow(Path.GetFullPath(path));
+		return Follow(Path.GetFullPath(path));
 
 		string Follow(string current)
 		{
@@ -240,7 +247,7 @@ public sealed class JobCosts(string repositoryRoot, string projectsFolder, Price
 			}
 
 			string real = Path.Combine(folder, name);
-			if (new FileInfo(real).LinkTarget is not string target)
+			if (linkTarget(real) is not string target)
 			{
 				return real;
 			}

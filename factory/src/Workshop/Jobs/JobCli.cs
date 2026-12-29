@@ -10,6 +10,7 @@
 using System.Globalization;
 using System.Text.Json;
 
+using Workshop.Gates;
 using Workshop.Issues;
 
 namespace Workshop.Jobs;
@@ -64,6 +65,7 @@ public sealed class JobCli(
 		                                    security, ux, ui)
 		       job lessons
 		       job lessons --remove <text>
+		       job files
 		       job research <issue>    (the questions on stdin)
 		       job ask <issue>    (the question on stdin)
 		       job turn take <issue>
@@ -173,6 +175,7 @@ public sealed class JobCli(
 				Print(
 					await pipeline.RemoveLessonAsync(text, cancellationToken).ConfigureAwait(false),
 					removed => $"REMOVED {removed}"),
+			["files"] => PrintFiles(await pipeline.ListFilesToReadAsync(cancellationToken).ConfigureAwait(false)),
 			["research", string issue] when TryParseIssue(issue, out int number) =>
 				Print(
 					pipeline.SaveResearch(
@@ -372,6 +375,15 @@ public sealed class JobCli(
 				? string.Create(CultureInfo.InvariantCulture, $"HELD {holder.Issue} {holder.Since:O}")
 				: "FREE");
 		return Succeeded;
+	}
+
+	// Each line on stdout goes into an agent's prompt as a path, so an empty list prints nothing. A refusal can carry
+	// GitHub's own words, line breaks included, and stays one line.
+	private int PrintFiles(Outcome<IReadOnlyList<string>> outcome)
+	{
+		return outcome.ErrorCode is string code
+			? Refuse(code, WorktreeGit.Shown(outcome.Message ?? string.Empty))
+			: Print(outcome, Lines);
 	}
 
 	private int PrintJob(Outcome<Job> outcome, Func<Job, string?> format)

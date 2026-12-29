@@ -245,6 +245,18 @@
   for both, and for a removal also `Lessons.NotFound` (no lesson with that text) and the lock's and the write's codes.
   With `factory` or `factory/jobs` a link, `job.cs lessons --remove` is refused at once with `JobFile.Unwritable`,
   naming the folder, and neither the list nor the lock is touched.
+- `job.cs files` prints the files the repository has some agents read in full, `readInFull` in `factory/config.json`,
+  one path to a line as written and in the list's order, and nothing at all when the list is left out or empty, since
+  `/workshop` puts each line in an agent's prompt as a path. It writes nothing. The rules are in `FilesToRead`, through
+  `Pipeline.ListFilesToReadAsync`. Commands a job runs can write the main checkout, so the list comes from the bytes of
+  the main checkout's `factory/config.json` only once they were found to be the blob GitHub's `main` holds there, as
+  they are or with LF endings, and never from the settings `job.cs` loaded or from a second read. A refusal is one line
+  on stderr with exit code 1 and no list: the origin check's own code (`Gate.OriginMismatch` or
+  `Gate.OriginUnverified`), `Files.ConfigNotGitHubs` (the file differs, is missing, a link or no plain file, can't be
+  read, or isn't on GitHub), `Config.Invalid`, or `Files.LeadsOutside`, which names the first entry whose file, or a
+  folder above it, is a link that leads out of the repository, and also one whose place can't be told: a loop of links,
+  a link through a name that isn't UTF-8, or a folder that can't be searched. An entry is judged as written and without
+  the spaces at its ends, each also with a backslash read as a slash. A path with nothing there is listed.
 - `job.cs turn take <issue>`, `job.cs turn release <issue> [--force]` and `job.cs turn show` hold the checkout turn,
   `factory/jobs/turn.json` (`CheckoutTurn`, through `Pipeline.TakeTurn`, `ReleaseTurn` and `ShowTurn`), which the
   lead of a `/workshop run --team` takes around every step that changes the main checkout, so a second run can't
