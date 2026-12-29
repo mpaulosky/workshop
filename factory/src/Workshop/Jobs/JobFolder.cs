@@ -382,6 +382,12 @@ public sealed class JobFolder
 	/// <exception cref="IOException">A folder on the way to the files is a link, which the message names.</exception>
 	public void WriteGate(GateReport report, string log, string? summary)
 	{
+		WriteGate(report, log, summary, null);
+	}
+
+	// beforeKeeping runs between the write of the run's files and that of their copy.
+	internal void WriteGate(GateReport report, string log, string? summary, Action? beforeKeeping)
+	{
 		_folders.RequireFolder(GateRunsFolder); // The last of the folders, so every one above it is looked at too.
 		Directory.CreateDirectory(Path);
 		JobJson.WriteText(GateLogPath, log);
@@ -390,8 +396,10 @@ public sealed class JobFolder
 			JobJson.WriteText(GateSummaryPath, summary);
 		}
 
-		JobJson.Write(GatePath, report, WorkshopJson.Default.GateReport);
-		KeepGateRun(summary is not null);
+		string verdict = JsonSerializer.Serialize(report, WorkshopJson.Default.GateReport);
+		JobJson.WriteText(GatePath, verdict);
+		beforeKeeping?.Invoke();
+		KeepGateRun(log, summary, verdict);
 	}
 
 	/// <summary>
@@ -405,8 +413,9 @@ public sealed class JobFolder
 	}
 
 	// The number after the highest that anything there has: a link that leads nowhere, or a file, takes its number too,
-	// since no folder can be made at its name.
-	private void KeepGateRun(bool withSummary)
+	// since no folder can be made at its name. The copy is written from the run's own texts, never read back from its
+	// files: a command left running could have put a link or a named pipe at their names since.
+	private void KeepGateRun(string log, string? summary, string verdict)
 	{
 		int run = Directory.Exists(GateRunsFolder)
 			? Directory.EnumerateFileSystemEntries(GateRunsFolder)
@@ -417,11 +426,15 @@ public sealed class JobFolder
 			: 1;
 		string folder = System.IO.Path.Combine(GateRunsFolder, run.ToString(CultureInfo.InvariantCulture));
 		Directory.CreateDirectory(folder);
-		string[] files = withSummary ? [GateLogPath, GateSummaryPath, GatePath] : [GateLogPath, GatePath];
-		foreach (string file in files)
+		JobJson.WriteText(Kept(GateLogPath), log);
+		if (summary is not null)
 		{
-			File.Copy(file, System.IO.Path.Combine(folder, System.IO.Path.GetFileName(file)));
+			JobJson.WriteText(Kept(GateSummaryPath), summary);
 		}
+
+		JobJson.WriteText(Kept(GatePath), verdict);
+
+		string Kept(string file) => System.IO.Path.Combine(folder, System.IO.Path.GetFileName(file));
 	}
 
 	/// <summary>

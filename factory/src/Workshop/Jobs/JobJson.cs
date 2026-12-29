@@ -139,7 +139,16 @@ internal static class JobJson
 			throw new InvalidDataException("It isn't a plain file: opening it takes too long.");
 		}
 
-		SafeFileHandle opened = opening.GetAwaiter().GetResult(); // Its own error, when it has one.
+		SafeFileHandle opened;
+		try
+		{
+			opened = opening.GetAwaiter().GetResult();
+		}
+		catch (Exception exception) when (IsRefusalOfNoPlainFile(exception, path))
+		{
+			throw new InvalidDataException(exception.Message, exception);
+		}
+
 		if (opened.Type != FileHandleType.RegularFile)
 		{
 			opened.Dispose();
@@ -152,7 +161,8 @@ internal static class JobJson
 	// Opened for reading and writing, though nothing is written: opening a pipe only to read it waits for a writer. The
 	// open follows a link, so the handle tells what the read would get. Null for a file that can't be opened that way,
 	// though its length shows it's a plain one: most often one its user may only read, so it's opened again for that. An
-	// empty one can't be told from a pipe, so it's refused too.
+	// empty one can't be told from a pipe, so it's refused too, as is a socket or a link to itself, which no open
+	// succeeds on.
 	private static SafeFileHandle? OpenToJudge(string path)
 	{
 		try
@@ -160,17 +170,24 @@ internal static class JobJson
 			return File.OpenHandle(
 				path, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete);
 		}
-		catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException) && HasContent(path))
-		{
-			return null;
-		}
-		catch (UnauthorizedAccessException exception)
+		catch (Exception exception) when (IsRefusalOfNoPlainFile(exception, path))
 		{
 			throw new InvalidDataException(exception.Message, exception);
 		}
+		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+		{
+			return null;
+		}
 	}
 
-	// Whether the file, or the one a link leads to, has a length, which a pipe never has. Asking opens nothing.
+	// Whether an open failed on something that nothing shows to be a plain file.
+	private static bool IsRefusalOfNoPlainFile(Exception exception, string path)
+	{
+		return (exception is IOException or UnauthorizedAccessException) && !HasContent(path);
+	}
+
+	// Whether the file, or the one a link leads to, has a length, which a pipe or a socket never has. Asking opens
+	// nothing.
 	private static bool HasContent(string path)
 	{
 		try
