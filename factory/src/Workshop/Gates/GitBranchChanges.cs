@@ -147,7 +147,7 @@ public sealed class GitBranchChanges(ICommandRunner git) : IBranchChanges
 		string[][] lookups = [["--path-format=absolute"], []];
 		for (int lookup = 0; lookup < lookups.Length; lookup++)
 		{
-			CommandResult path = await GitAsync(
+			CommandResult path = await LookUpGraftsAsync(
 				worktree, ["rev-parse", .. lookups[lookup], "--git-path", "info/grafts"], cancellationToken)
 				.ConfigureAwait(false);
 			if (path.ExitCode != 0)
@@ -230,7 +230,8 @@ public sealed class GitBranchChanges(ICommandRunner git) : IBranchChanges
 	}
 
 	// A lookup of the grafts file: the same options, and no variables.
-	private Task<CommandResult> GitAsync(string worktree, IReadOnlyList<string> args, CancellationToken cancellationToken)
+	private Task<CommandResult> LookUpGraftsAsync(
+		string worktree, IReadOnlyList<string> args, CancellationToken cancellationToken)
 	{
 		return WorktreeGit.LookUpAsync(git, worktree, args, cancellationToken);
 	}

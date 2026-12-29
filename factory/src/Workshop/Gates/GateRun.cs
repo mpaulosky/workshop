@@ -17,7 +17,9 @@ namespace Workshop.Gates;
 /// <param name="Head">The commit the gate judged.</param>
 /// <param name="Failures">Every rule the commits broke; none when they passed.</param>
 /// <param name="Tests">How many tests the checks ran.</param>
-/// <param name="Pushed">Whether the branch was pushed to <c>origin</c>.</param>
+/// <param name="Pushed">
+///   Whether the branch was pushed to the trusted repository <c>factory/config.json</c> names on GitHub.
+/// </param>
 /// <param name="ErrorCode">The push's error code, such as <c>Gate.PushFailed</c>, or <see langword="null" />.</param>
 /// <param name="Message">The push's error, or <see langword="null" />.</param>
 /// <param name="Held">
