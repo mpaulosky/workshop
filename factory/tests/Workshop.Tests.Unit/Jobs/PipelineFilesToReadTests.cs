@@ -461,12 +461,14 @@ internal static class GitHubsConfig
 	/// The text of a valid config that lists these files.
 	public static string Listing(params string[] files)
 	{
-		return With($"[{string.Join(", ", files.Select(file => $"\"{JsonEncodedText.Encode(file)}\""))}]");
+		IEnumerable<string> entries = files.Select(file => $"\"{JsonEncodedText.Encode(file)}\"");
+		return With($"[{string.Join(", ", entries)}]");
 	}
 
 	/// The text of a valid config with this JSON as its readInFull, which is left out without one.
 	public static string With(string? readInFull)
 	{
+		string setting = readInFull is null ? "" : $",\n\t\"readInFull\": {readInFull}";
 		return $$"""
 			{
 				"concurrency": 1,
@@ -486,7 +488,7 @@ internal static class GitHubsConfig
 					"ui": "haiku",
 					"spec": { "default": "opus", "overrides": [] }
 				},
-				"browser": { "portBase": 5100, "portStride": 10, "palettes": [ "blue" ] }{{(readInFull is null ? "" : $",\n\t\"readInFull\": {readInFull}")}}
+				"browser": { "portBase": 5100, "portStride": 10, "palettes": [ "blue" ] }{{setting}}
 			}
 
 			""".ReplaceLineEndings("\n");
