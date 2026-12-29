@@ -311,8 +311,9 @@ public sealed class DashboardCli(
 	}
 
 	// Reads the body before it answers: closing a connection with bytes unread breaks it, and the answer is lost. Not the
-	// other way round, since HttpListener gives no chunked body once the answer was written.
-	private async Task RefuseAsync(HttpListenerContext context, CancellationToken cancellationToken)
+	// other way round, since HttpListener gives no chunked body once the answer was written. Internal for the tests:
+	// no real connection holds HttpListener's own answer halfway.
+	internal async Task RefuseAsync(HttpListenerContext context, CancellationToken cancellationToken)
 	{
 		try
 		{
@@ -331,6 +332,10 @@ public sealed class DashboardCli(
 		catch (Exception exception) when (IsConnectionGone(exception))
 		{
 			// The client went away, or HttpListener answered a malformed body itself, so nobody is left to refuse.
+		}
+		catch (Exception exception) when (IsAnswerRace(exception))
+		{
+			// The read left behind at the limit met a malformed chunk, and HttpListener is sending its own 400.
 		}
 		catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
 		{
@@ -373,6 +378,14 @@ public sealed class DashboardCli(
 		{
 			// The body can't be read to its end, but the client may still be there for the answer.
 		}
+	}
+
+	// What a response throws when HttpListener answers it at the same time, on another thread: the first once the other
+	// answer's headers are out, the other two when both threads change the headers at once. Only for a refused request's
+	// answer, since anywhere else these are faults to hear about.
+	internal static bool IsAnswerRace(Exception exception)
+	{
+		return exception is InvalidOperationException or ArgumentException or NullReferenceException;
 	}
 
 	private static bool IsConnectionGone(Exception exception)
