@@ -241,7 +241,7 @@ public sealed class RepositoryConfigTests
 	}
 
 	// The rule is this repository's own, so it stands below the marker: the bullets above it are the seed's, word for
-	// word, and describe a repository where a person does review.
+	// word, and hold for both values of personReviewsProtected.
 	[Fact]
 	public void Triage_ThisRepositorysRules_SayNoPersonReadsAProtectedDiff()
 	{
@@ -281,7 +281,8 @@ public sealed class RepositoryConfigTests
 		"A change that tightens one of them, or that leaves what it refuses, checks or asks about as it was, is no "
 		+ "reason to escalate by itself. Neither is a loosening the issue asks for.";
 
-	// The whole last bullet of the "Security" section: the three sentences above and nothing else.
+	// The whole last bullet of the "Security" section: the four sentences from the three constants above and nothing
+	// else.
 	private const string EscalateBullet = $"{EscalateFirst} {LooseningMeans} {NoReasonToEscalate}";
 
 	// The section's first five bullets, as factory/review.md has them on main.

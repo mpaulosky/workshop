@@ -606,35 +606,6 @@ public sealed class GateCliTests : IDisposable
 		_error.ToString().Should().Contain("gate --long-lines <tree>");
 	}
 
-	// gate.cs is the only place that builds the Gate a person runs: without the push it would refuse every one, and
-	// with the configured repository as its own trusted list a sandboxed command could name where a push goes.
-	[Fact]
-	public void GateScript_Gate_GetsThePushForTheTrustedRepository()
-	{
-		// Arrange
-		DirectoryInfo? folder = new(AppContext.BaseDirectory);
-		while (folder is not null && !File.Exists(Path.Combine(folder.FullName, "factory", "bin", "gate.cs")))
-		{
-			folder = folder.Parent;
-		}
-
-		string script = File.ReadAllText(Path.Combine(folder!.FullName, "factory", "bin", "gate.cs"));
-
-		// Act: the script with its comments and whitespace left out
-		string code = string.Concat(
-			script.Split('\n').Select(line => line.Split("//")[0])
-				.SelectMany(line => line.Where(c => !char.IsWhiteSpace(c))));
-
-		// Assert
-		const string Construction = "Gategate=new(";
-		code.Should().Contain(Construction);
-		string construction = code[code.IndexOf(Construction, StringComparison.Ordinal)..];
-		construction[..construction.IndexOf(';', StringComparison.Ordinal)].Should().Contain(
-			"branchPush:newGitBranchPush(git,settings?.Repository,"
-			+ "TrustedRepositories.Parse(Environment.GetEnvironmentVariable(TrustedRepositories.Variable)),"
-			+ "GateFolder.Cache())");
-	}
-
 	// Without a scratch folder the Gate refuses every baseline count, and in any other folder than the person's cache
 	// a sandboxed command could write beside the worktree the count builds in.
 	[Fact]

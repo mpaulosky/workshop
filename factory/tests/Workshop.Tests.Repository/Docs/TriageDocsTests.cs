@@ -13,7 +13,8 @@ using Workshop.Tests.Repository.Agents;
 namespace Workshop.Tests.Repository.Docs;
 
 // This repository's own triage rules and docs, which owned.txt doesn't copy: here the Workshop takes issues that name
-// protected paths too, and the Gate holds each such push for a person's go-ahead.
+// protected paths too, and the Gate pushes them without a person's review. Only a manual Job's merge waits for a
+// person's go-ahead.
 public sealed class TriageDocsTests
 {
 	private const string Marker = "<!-- Rules only this repository follows go below. -->";
@@ -68,7 +69,7 @@ public sealed class TriageDocsTests
 	}
 
 	[Fact]
-	public void Docs_ChangingTheWorkshop_SaysAProtectedJobWaitsForAPersonsGoAhead()
+	public void Docs_ChangingTheWorkshop_NamesTheWorkshopLabelAndAPersonsGoAhead()
 	{
 		// Arrange
 		string path = Path.Combine(RepositoryRoot.Find(), "README.md");

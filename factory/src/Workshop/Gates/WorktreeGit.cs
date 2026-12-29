@@ -28,7 +28,8 @@ internal static class WorktreeGit
 	// file), and no hint on opening a grafts file, which would come before an error. It fetches no object the
 	// repository lacks, which would run a promisor remote's program, or fails in a git too old to know the option. It
 	// refreshes no index, so it runs no post-index-change hook, and asks no file monitor. core.hooksPath isn't set
-	// here: only the commands that change something (AddAsync, RemoveUnchangedAsync, ChangeAsync) turn the hooks off.
+	// here: this class's commands that change a checkout (AddAsync, RemoveUnchangedAsync, ChangeAsync) set it
+	// themselves, and so does the Gate's push, on its own fresh repository.
 	private static readonly string[] s_options =
 	[
 		"--no-replace-objects", "--no-lazy-fetch", "--no-optional-locks", "-c", "core.commitGraph=false", "-c",

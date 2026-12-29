@@ -743,13 +743,14 @@
   (`TrustedRepositories`, as for the origin check): with no `repository`, one the list leaves out, or a `Gate` built
   without a `GitBranchPush`, nothing is pushed and no git command of the push runs (`Gate.OriginUnverified`, a
   `--push` run keeping its pass). The checkout's `origin` is never read. `gate.cs` builds the push from
-  `settings?.Repository` and that variable, which `GateCliTests.GateScript_Gate_GetsThePushForTheTrustedRepository`
-  pins. Each of the three commands names the fresh repository with `--git-dir=<folder>` and `-C <folder>` and
-  carries `core.hooksPath=/dev/null`, so git reads only that repository's config and the person's own: their
-  credential helper, their `core.sshCommand` and their `insteadOf` still count, and no hook from a hooks folder
-  runs, `pre-push` or `reference-transaction`, whoever's config names the folder. A hook the person's own config
-  names by itself (`hook.<name>.command`) still runs there, outside a job's reach. The push sends the judged commit
-  by its id, the head
+  `settings?.Repository` and that variable, which
+  `ScriptWiringTests.GateScript_Gate_GetsThePushForTheTrustedRepository` pins, a test in the Workshop's own repository
+  that the repositories it's applied to don't get. Each of the three commands names the fresh repository with
+  `--git-dir=<folder>` and `-C <folder>` and carries `core.hooksPath=/dev/null`, so git reads only that repository's
+  config and the person's own: their credential helper, their `core.sshCommand` and their `insteadOf` still count, and
+  no hook from a hooks folder runs, `pre-push` or `reference-transaction`, whoever's config names the folder. A hook
+  the person's own config names by itself (`hook.<name>.command`) still runs there, outside a job's reach. The push
+  sends the judged commit by its id, the head
   the Gate judged or the go-ahead's, to the full ref of the Job's own branch
   (`<commit>^{commit}:refs/heads/<branch>`), never `HEAD`, which a process left running or a test during the checks
   can move after it was judged. git takes a bare id as a ref's name before it reads it as an object's, so a branch or

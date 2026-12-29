@@ -475,6 +475,26 @@ public sealed class GateTests : IDisposable
 			"Gate.LowCoverage", "Line coverage of these changed files is under 80%: src/UI/Program.cs (25%)."));
 	}
 
+	// A report's DTD is never fetched, so one that isn't there changes nothing.
+	[Fact]
+	public async Task GateJobAsync_ReportNamesAMissingLocalDtd_JudgesItsCoverage()
+	{
+		// Arrange
+		Diff("M\0src/UI/Program.cs\0");
+		Coverage(("src/UI/Program.cs", [1, 0, 0, 0]));
+		string report = (await File.ReadAllTextAsync(CoveragePath, TestContext.Current.CancellationToken))
+			.Replace("http://cobertura.sourceforge.net/xml/coverage-04.dtd", "missing.dtd", StringComparison.Ordinal);
+		report.Should().Contain("<!DOCTYPE coverage SYSTEM \"missing.dtd\">");
+		await File.WriteAllTextAsync(CoveragePath, report, TestContext.Current.CancellationToken);
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value!.Failures.Should().Equal(new GateFailure(
+			"Gate.LowCoverage", "Line coverage of these changed files is under 80%: src/UI/Program.cs (25%)."));
+	}
+
 	[Fact]
 	public async Task GateJobAsync_FileUnderSeveralClasses_CountsEachLineOnce()
 	{
@@ -5625,8 +5645,7 @@ public sealed class GateTests : IDisposable
 			.Select(arguments => (
 				string.Join('|', (IReadOnlyList<string>)arguments[0]!),
 				arguments[1] is IReadOnlyDictionary<string, string> variables
-					? string.Join('|', variables.OrderBy(variable => variable.Key, StringComparer.Ordinal)
-						.Select(variable => $"{variable.Key}={variable.Value}"))
+					? SortedPairs.Join(variables)
 					: null))];
 	}
 
@@ -7391,6 +7410,7 @@ public sealed class GateTests : IDisposable
 	[InlineData("no report, and no code changed")]
 	[InlineData("no report, and code changed")]
 	[InlineData("from a scratch folder behind a link")]
+	[InlineData("a report that names a DTD")]
 	public async Task GateJobAsync_FreshRunStandsIn_PutsItsResultsInTheJobsWorktree(string how)
 	{
 		// Arrange
@@ -7419,9 +7439,18 @@ public sealed class GateTests : IDisposable
 				break;
 		}
 
-		_freshRun = fresh => FreshResults(fresh, how == "from a scratch folder behind a link"
-			? fresh.Replace(_freshIn!, _scratch.Path, StringComparison.Ordinal)
-			: fresh, reports);
+		_freshRun = fresh =>
+		{
+			CommandResult run = FreshResults(fresh, how == "from a scratch folder behind a link"
+				? fresh.Replace(_freshIn!, _scratch.Path, StringComparison.Ordinal)
+				: fresh, reports);
+			if (how == "a report that names a DTD")
+			{
+				NameDtd(fresh);
+			}
+
+			return run;
+		};
 
 		// Act
 		Outcome<GateRun> first = await MergeGateAsync(_tested.Path, push: false);
@@ -8930,6 +8959,18 @@ public sealed class GateTests : IDisposable
 		string file = Path.Combine(tree, "TestResults", "coverage", "Cobertura.xml");
 		Directory.CreateDirectory(Path.GetDirectoryName(file)!);
 		File.WriteAllText(file, Report(root, hits));
+	}
+
+	// Puts the DTD a real report names into a tree's report, right after its XML declaration.
+	private static void NameDtd(string tree)
+	{
+		const string Declaration = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n";
+		string file = Path.Combine(tree, "TestResults", "coverage", "Cobertura.xml");
+		string report = File.ReadAllText(file);
+		report.Should().StartWith(Declaration);
+		File.WriteAllText(file, report.Insert(
+			Declaration.Length,
+			"<!DOCTYPE coverage SYSTEM \"http://cobertura.sourceforge.net/xml/coverage-04.dtd\">\n"));
 	}
 
 	// The merged coverage as a run in this folder names the file it measured.

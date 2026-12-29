@@ -114,6 +114,27 @@ public sealed partial class ScriptWiringTests
 		code.Split("testedTreeFolder").Should().HaveCount(2, "gate.cs names the folder once");
 	}
 
+	// gate.cs is the only place that builds the Gate a person runs: without the push it would refuse every one, and
+	// with the configured repository as its own trusted list a sandboxed command could name where a push goes.
+	[Fact]
+	public void GateScript_Gate_GetsThePushForTheTrustedRepository()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), "factory", "bin", "gate.cs");
+
+		// Act
+		string code = Compact(File.ReadAllText(path));
+
+		// Assert
+		const string Construction = "Gategate=new(";
+		code.Should().Contain(Construction);
+		string construction = code[code.IndexOf(Construction, StringComparison.Ordinal)..];
+		construction[..construction.IndexOf(';', StringComparison.Ordinal)].Should().Contain(
+			"branchPush:newGitBranchPush(git,settings?.Repository,"
+			+ "TrustedRepositories.Parse(Environment.GetEnvironmentVariable(TrustedRepositories.Variable)),"
+			+ "GateFolder.Cache())");
+	}
+
 	// clean.cs is the only place that builds the CleanCli a person runs: with the configured repository as its own
 	// trusted list a sandboxed command could name where branches are deleted, and a plain GhPullRequests would leave
 	// gh to read the repository from the checkout's origin.
@@ -344,6 +365,30 @@ public sealed partial class ScriptWiringTests
 		end.Should().BePositive("another bullet follows it");
 		string bullet = Whitespace().Replace(notes[start..end], " ");
 		bullet.Should().Contain(sentence);
+	}
+
+	// factory/CLAUDE.md goes to every repository the Workshop is applied to, and this class doesn't: the note that names
+	// its test has to say so, or it sends their readers to a test they don't have.
+	[Fact]
+	public void FactoryNotes_PushWiringTest_IsSaidToBeTheWorkshopsOwn()
+	{
+		// Arrange
+		const string From = "- `gate.cs` runs the main checkout's";
+		string path = Path.Combine(RepositoryRoot.Find(), "factory", "CLAUDE.md");
+
+		// Act
+		string notes = File.ReadAllText(path).ReplaceLineEndings("\n");
+
+		// Assert
+		int start = notes.IndexOf(From, StringComparison.Ordinal);
+		start.Should().BeGreaterThanOrEqualTo(0, $"factory/CLAUDE.md has the bullet that starts with {From}");
+		int end = notes.IndexOf("\n- ", start + From.Length, StringComparison.Ordinal);
+		end.Should().BePositive("another bullet follows it");
+		string bullet = Whitespace().Replace(notes[start..end], " ");
+		bullet.Should().Contain(
+			"`gate.cs` builds the push from `settings?.Repository` and that variable, which "
+			+ "`ScriptWiringTests.GateScript_Gate_GetsThePushForTheTrustedRepository` pins, a test in the Workshop's own "
+			+ "repository that the repositories it's applied to don't get.");
 	}
 
 	// A call's arguments, split at the commas outside every pair of brackets.
