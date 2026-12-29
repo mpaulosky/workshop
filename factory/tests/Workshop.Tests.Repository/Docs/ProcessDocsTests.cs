@@ -648,7 +648,10 @@ public sealed class ProcessDocsTests
 		+ "it is `JobFile.Unreadable`, so the board shows the job without a question. `job.cs ask` refuses to write over "
 		+ "it with `JobFile.Unwritable` and leaves it as it was, though it replaces a file that opens but isn't a valid "
 		+ "question. A move, a resume, a merge or a sync that can't delete it finishes all the same and warns in one "
-		+ "line that names the file, which the person then removes by hand.")]
+		+ "line that names the file, which the person then removes by hand. A `question.json` that isn't a plain file, "
+		+ "such as a named pipe or a link to one, counts as one that can't be opened, and is never waited on. So does an "
+		+ "empty one its user may not write, which can't be told from a named pipe: `job.cs ask` refuses it and doesn't "
+		+ "replace it.")]
 	[InlineData(
 		EngineNotes,
 		AskBullet,
@@ -678,6 +681,119 @@ public sealed class ProcessDocsTests
 		{
 			block.Should().Contain(AfterASentence(expected));
 		}
+	}
+
+	[Theory]
+	[InlineData(
+		"One that isn't a plain file, such as a named pipe or a link to one, counts as one that can't be opened, and is "
+		+ "never waited on.")]
+	[InlineData(
+		"An empty one its user may not write can't be told from a named pipe, so it's refused too: `job.cs ask` leaves it "
+		+ "as it was and doesn't replace it.")]
+	[InlineData(
+		"`gate.log`, `gate.md`, `factory/jobs/main-tests.log` and `factory/jobs/dashboard.html` are written through "
+		+ "`JobJson.WriteText` too.")]
+	[InlineData("Every other file of a job is read the same way: a named pipe in its place is never waited on.")]
+	[InlineData(
+		"`JobFolder.ReadTextFiles` leaves out every file that is a link, so the board never shows the text of a file "
+		+ "outside the job's folder.")]
+	[InlineData(
+		"`gate.log`, `gate.md`, `gate.json`, `factory/jobs/main-tests.log` and `factory/jobs/dashboard.html` aren't "
+		+ "written when a folder between the repository root and the file is a link.")]
+	[InlineData(
+		"`job.lock` and `factory/jobs/test-lessons.lock` are never opened through a link: one at either name is refused "
+		+ "at once with `Job.LockDenied` or `Lessons.LockDenied`.")]
+	[InlineData(
+		"Every other write, move, delete and lock under `factory/jobs/` makes the same check first "
+		+ "(`JobFolders.CheckFolder`) and is refused with `JobFile.Unwritable`, naming the folder, with nothing changed "
+		+ "where the link leads.")]
+	[InlineData(
+		"`JobFolder.ReadTextFiles` gives nothing when the job's folder, or one between the repository root and it, is a "
+		+ "link.")]
+	[InlineData(
+		"A link at `gate.log`, `TestResults/summary.md` or `TestResults/flaky.tsv`, or a linked folder above one of them, "
+		+ "counts as no file, so the checks run again and no outside file's text is copied into `gate.log`, `gate.md` or "
+		+ "`gate.json`.")]
+	[InlineData(
+		"`TestResults/summary.md`, `TestResults/flaky.tsv` and the `main-tests.json` that `doctor.cs` reads are read the "
+		+ "same way, and one that isn't a plain file counts as none.")]
+	[InlineData(
+		"A file its user may not write that is swapped for a named pipe after the look is refused, and never waited on for "
+		+ "ever.")]
+	public void GuardedJobFiles_FactoryClaude_SaysHowTheyAreReadAndWritten(string sentence)
+	{
+		// Arrange
+		string text = Raw(EngineNotes);
+
+		// Act
+		string block = Bullet(text, AskBullet);
+
+		// Assert
+		block.Should().Contain(AfterASentence(sentence));
+	}
+
+	[Theory]
+	[InlineData(
+		"- `job.cs lessons`",
+		"With `factory` or `factory/jobs` a link, `job.cs lessons --remove` is refused at once with `JobFile.Unwritable`, "
+		+ "naming the folder, and neither the list nor the lock is touched.")]
+	[InlineData(
+		"- `job.cs turn take <issue>`",
+		"With `factory` or `factory/jobs` a link, `take` and `release`, forced or not, are refused with "
+		+ "`JobFile.Unwritable`, naming the folder, and `turn.json` is neither made nor deleted.")]
+	[InlineData(
+		"- `job.cs stop <issue> --note <text>`",
+		"With the job's folder, or one between the repository root and it, a link, such a save is refused at once with "
+		+ "`JobFile.Unwritable`, naming the folder, makes no lock and takes the same paths as `Job.Busy`.")]
+	[InlineData(
+		"- `gate.cs` runs the main checkout's `checks.sh",
+		"A number that anything in `gates/` has, a link that leads nowhere or a plain file included, is never used again: "
+		+ "the copy goes under the number after the highest one.")]
+	[InlineData(
+		"- `gate.cs` runs the main checkout's `checks.sh",
+		"With `factory` or `factory/jobs` a link, a count that passed or is reused isn't saved, and `gate.cs --baseline` "
+		+ "is refused with `JobFile.Unwritable`, naming the folder.")]
+	[InlineData(
+		"- `route.cs <issue>`",
+		"With the job's folder, or one between the repository root and it, a link, it writes nothing, prints no route and "
+		+ "exits 1 with `JobFile.Unwritable`.")]
+	[InlineData(
+		"- `shoot.cs` runs the job's preview host",
+		"With `shots/`, or a folder between the repository root and it, a link, it deletes nothing, starts no app and "
+		+ "exits 1 with `JobFile.Unwritable`.")]
+	[InlineData(
+		"- `cost.cs` prices the transcripts",
+		"With the job's folder, or one between the repository root and it, a link, `cost.json` isn't written, and the cost "
+		+ "fails with `JobFile.Unwritable`, naming the folder.")]
+	[InlineData(
+		"- `doctor.cs [--fix] [--repo <path>]`",
+		"A `main-tests.json` that isn't a plain file, such as a named pipe, counts as no test baseline and is never waited "
+		+ "on.")]
+	public void LinkedJobFolders_FactoryClaude_SaysWhatEachScriptRefuses(string bullet, string sentence)
+	{
+		// Arrange
+		string text = Raw(EngineNotes);
+
+		// Act
+		string block = Bullet(text, bullet);
+
+		// Assert
+		block.Should().Contain(AfterASentence(sentence));
+	}
+
+	[Fact]
+	public void ShownPaths_FactoryClaude_ListsTheLinkedFolderAboveAnyJobFile()
+	{
+		// Arrange
+		const string Item = "- the refusal of a linked folder above any file under `factory/jobs/` (the folder), and those "
+			+ "of a linked `job.lock` or `test-lessons.lock` (the lock);";
+
+		// Act
+		string text = OneSpaced(Raw(EngineNotes));
+
+		// Assert
+		text.Should().Contain(Item);
+		Regex.Count(text, "the refusal of a linked folder above").Should().Be(1);
 	}
 
 	[Fact]

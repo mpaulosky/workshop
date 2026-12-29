@@ -39,12 +39,15 @@ public sealed class JobFolder
 
 	private const string ReviewPrefix = "review-";
 
-	internal JobFolder(int issue, string jobsFolder, string worktreesFolder)
+	private readonly JobFolders _folders;
+
+	internal JobFolder(int issue, JobFolders folders)
 	{
 		string name = issue.ToString(CultureInfo.InvariantCulture);
+		_folders = folders;
 		Issue = issue;
-		Path = System.IO.Path.Combine(jobsFolder, name);
-		Worktree = System.IO.Path.Combine(worktreesFolder, name);
+		Path = System.IO.Path.Combine(folders.Root, name);
+		Worktree = System.IO.Path.Combine(folders.WorktreesFolder, name);
 	}
 
 	/// <summary>
@@ -115,6 +118,7 @@ public sealed class JobFolder
 	/// </summary>
 	/// <param name="job">The job, which must be this folder's.</param>
 	/// <exception cref="ArgumentException">The job is another issue's.</exception>
+	/// <exception cref="IOException">A folder on the way to the file is a link, which the message names.</exception>
 	public void WriteJob(Job job)
 	{
 		ArgumentNullException.ThrowIfNull(job);
@@ -123,18 +127,27 @@ public sealed class JobFolder
 			throw new ArgumentException($"Job {job.Issue} doesn't belong in the folder of issue {Issue}.", nameof(job));
 		}
 
-		JobJson.Write(JobPath, job, WorkshopJson.Default.Job);
+		_folders.Write(JobPath, job, WorkshopJson.Default.Job);
 	}
 
 	/// <summary>
 	///   Gives the SHA-256 of <c>intake.json</c>'s bytes, which the Gate records so it can tell when a pass judged by an
 	///   older intake can't be reused.
 	/// </summary>
-	/// <returns>Its lowercase hex, or <see langword="null" /> when there's no <c>intake.json</c>.</returns>
+	/// <returns>
+	///   Its lowercase hex, or <see langword="null" /> when there's no <c>intake.json</c>, or none that is a plain file:
+	///   a named pipe in its place is never waited on.
+	/// </returns>
 	public string? IntakeFingerprint()
 	{
-		return File.Exists(IntakePath)
-			? Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(IntakePath)))
+		return IntakeFingerprint(null);
+	}
+
+	// afterLook runs between the look that judged the file and its read.
+	internal string? IntakeFingerprint(Action? afterLook)
+	{
+		return JobJson.ReadIfPlain(IntakePath, path => JobJson.ReadPlainBytes(path, afterLook)) is byte[] bytes
+			? Convert.ToHexStringLower(SHA256.HashData(bytes))
 			: null;
 	}
 
@@ -175,9 +188,11 @@ public sealed class JobFolder
 	///   to <c>intake-&lt;k&gt;.json</c>, with <c>k</c> the next free number from 1, so every intake answer is kept.
 	/// </summary>
 	/// <param name="answer">The answer, from <see cref="AgentAnswer.Read" />.</param>
+	/// <exception cref="IOException">A folder on the way to the file is a link, which the message names.</exception>
 	public void WriteAnswer(AgentAnswerFile answer)
 	{
 		ArgumentNullException.ThrowIfNull(answer);
+		_folders.RequireFolder(Path);
 		Directory.CreateDirectory(Path);
 		string path = System.IO.Path.Combine(Path, answer.FileName);
 
@@ -206,10 +221,11 @@ public sealed class JobFolder
 	///   the file whole: the typed records, never the text they were read from.
 	/// </summary>
 	/// <param name="questions">The checked questions.</param>
+	/// <exception cref="IOException">A folder on the way to the file is a link, which the message names.</exception>
 	public void WriteResearchQuestions(ResearchQuestionSet questions)
 	{
 		ArgumentNullException.ThrowIfNull(questions);
-		JobJson.Write(
+		_folders.Write(
 			System.IO.Path.Combine(Path, ResearchQuestionsFile), questions, WorkshopJson.Default.ResearchQuestionSet);
 	}
 
@@ -237,17 +253,26 @@ public sealed class JobFolder
 	///   Saves the question <see cref="JobQuestion.Read" /> checked as <c>question.json</c>, replacing the file whole:
 	///   the typed record, never the text it was read from. The question the file already holds is left untouched, so one
 	///   asked again in the same words keeps the time it was first asked. A file that opens but isn't a valid question is
-	///   replaced; one that can't be opened, or a folder in its place, is left as it is.
+	///   replaced; one that can't be opened, a folder in its place or anything else that isn't a plain file, such as a
+	///   named pipe or a link to one, is left as it is, and never waited on. So is an empty one its user may not write,
+	///   which can't be told from a named pipe. Nothing is read or written when the job's folder, or one between the
+	///   repository root and it, is a link.
 	/// </summary>
 	/// <param name="question">The checked question.</param>
 	/// <returns>Whether it's saved, or <c>JobFile.Unwritable</c>, with nothing written.</returns>
 	public Outcome<bool> WriteQuestion(JobQuestion question)
 	{
 		ArgumentNullException.ThrowIfNull(question);
+		Outcome<bool> folder = _folders.CheckFolder(Path);
+		if (folder.ErrorCode is not null)
+		{
+			return folder;
+		}
+
 		try
 		{
 			// Opened first, whatever it holds: a move over a file that can't be opened would still replace it.
-			string? held = System.IO.Path.Exists(QuestionPath) ? File.ReadAllText(QuestionPath) : null;
+			string? held = System.IO.Path.Exists(QuestionPath) ? JobJson.ReadPlainText(QuestionPath) : null;
 			if (held is null || !question.Equals(JobQuestion.Read(held).Value))
 			{
 				JobJson.Write(QuestionPath, question, WorkshopJson.Default.JobQuestion);
@@ -255,7 +280,7 @@ public sealed class JobFolder
 
 			return Outcome<bool>.Ok(true);
 		}
-		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+		catch (Exception exception) when (IsFileFailure(exception))
 		{
 			return Outcome<bool>.Fail(JobJson.Unwritable, $"{QuestionPath} can't be written: {exception.Message}");
 		}
@@ -267,7 +292,7 @@ public sealed class JobFolder
 	/// </summary>
 	/// <returns>
 	///   The question, or <c>JobFile.Missing</c>, or <c>JobFile.Unreadable</c> when it isn't a valid question, can't be
-	///   opened or is a folder.
+	///   opened, is a folder or isn't a plain file, such as a named pipe or a link to one, which is never waited on.
 	/// </returns>
 	public Outcome<JobQuestion> ReadQuestion()
 	{
@@ -278,15 +303,21 @@ public sealed class JobFolder
 
 		try
 		{
-			Outcome<JobQuestion> read = JobQuestion.Read(File.ReadAllText(QuestionPath));
+			Outcome<JobQuestion> read = JobQuestion.Read(JobJson.ReadPlainText(QuestionPath));
 			return read.Value is null
 				? JobJson.Fail<JobQuestion>(QuestionPath, $"{read.ErrorCode}: {read.Message}")
 				: read;
 		}
-		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+		catch (Exception exception) when (IsFileFailure(exception))
 		{
 			return JobJson.Fail<JobQuestion>(QuestionPath, exception.Message);
 		}
+	}
+
+	// A file that can't be opened, or that isn't a plain one.
+	private static bool IsFileFailure(Exception exception)
+	{
+		return exception is IOException or UnauthorizedAccessException or InvalidDataException;
 	}
 
 	/// <summary>
@@ -301,11 +332,20 @@ public sealed class JobFolder
 
 	/// <summary>
 	///   Removes the job's question, once the job has moved and no longer waits on it. A folder in its place is left as
-	///   it is, with what it holds.
+	///   it is, with what it holds, and so is a file behind a linked folder.
 	/// </summary>
-	/// <returns>Whether it's gone, or <c>JobFile.Unwritable</c> when it can't be deleted.</returns>
+	/// <returns>
+	///   Whether it's gone, or <c>JobFile.Unwritable</c> when it can't be deleted, or when the job's folder, or one
+	///   between the repository root and it, is a link.
+	/// </returns>
 	public Outcome<bool> DeleteQuestion()
 	{
+		Outcome<bool> folder = _folders.CheckFolder(Path);
+		if (folder.ErrorCode is not null)
+		{
+			return folder;
+		}
+
 		try
 		{
 			if (Directory.Exists(Path))
@@ -333,28 +373,52 @@ public sealed class JobFolder
 	/// <summary>
 	///   Records a gate run: its log, the checks' summary when they wrote one, and last its report, so a report is never
 	///   seen beside an older run's log. It keeps a copy of all three in the next numbered folder under
-	///   <see cref="GateRunsFolder" />.
+	///   <see cref="GateRunsFolder" />. Nothing is written when a folder between the repository root and these files is a
+	///   link.
 	/// </summary>
 	/// <param name="report">The verdict.</param>
 	/// <param name="log">The run's output.</param>
 	/// <param name="summary">The checks' <c>summary.md</c>, or <see langword="null" /> when they wrote none.</param>
+	/// <exception cref="IOException">A folder on the way to the files is a link, which the message names.</exception>
 	public void WriteGate(GateReport report, string log, string? summary)
 	{
-		Directory.CreateDirectory(Path);
-		File.WriteAllText(GateLogPath, log);
-		if (summary is not null)
-		{
-			File.WriteAllText(GateSummaryPath, summary);
-		}
-
-		JobJson.Write(GatePath, report, WorkshopJson.Default.GateReport);
-		KeepGateRun(summary is not null);
+		WriteGate(report, log, summary, null);
 	}
 
-	private void KeepGateRun(bool withSummary)
+	// beforeKeeping runs between the write of the run's files and that of their copy.
+	internal void WriteGate(GateReport report, string log, string? summary, Action? beforeKeeping)
+	{
+		_folders.RequireFolder(GateRunsFolder); // The last of the folders, so every one above it is looked at too.
+		Directory.CreateDirectory(Path);
+		JobJson.WriteText(GateLogPath, log);
+		if (summary is not null)
+		{
+			JobJson.WriteText(GateSummaryPath, summary);
+		}
+
+		string verdict = JsonSerializer.Serialize(report, WorkshopJson.Default.GateReport);
+		JobJson.WriteText(GatePath, verdict);
+		beforeKeeping?.Invoke();
+		KeepGateRun(log, summary, verdict);
+	}
+
+	/// <summary>
+	///   Says whether a gate run can be recorded: whether <see cref="GateRunsFolder" /> and each folder between the
+	///   repository root and it is no link, which would take the files elsewhere.
+	/// </summary>
+	/// <returns>Whether it can, or <c>JobFile.Unwritable</c> naming the folder that is a link.</returns>
+	public Outcome<bool> CheckGateFolders()
+	{
+		return _folders.CheckFolder(GateRunsFolder);
+	}
+
+	// The number after the highest that anything there has: a link that leads nowhere, or a file, takes its number too,
+	// since no folder can be made at its name. The copy is written from the run's own texts, never read back from its
+	// files: a command left running could have put a link or a named pipe at their names since.
+	private void KeepGateRun(string log, string? summary, string verdict)
 	{
 		int run = Directory.Exists(GateRunsFolder)
-			? Directory.EnumerateDirectories(GateRunsFolder)
+			? Directory.EnumerateFileSystemEntries(GateRunsFolder)
 				.Select(System.IO.Path.GetFileName)
 				.Select(name => int.TryParse(name, out int number) ? number : 0)
 				.DefaultIfEmpty(0)
@@ -362,68 +426,110 @@ public sealed class JobFolder
 			: 1;
 		string folder = System.IO.Path.Combine(GateRunsFolder, run.ToString(CultureInfo.InvariantCulture));
 		Directory.CreateDirectory(folder);
-		string[] files = withSummary ? [GateLogPath, GateSummaryPath, GatePath] : [GateLogPath, GatePath];
-		foreach (string file in files)
+		JobJson.WriteText(Kept(GateLogPath), log);
+		if (summary is not null)
 		{
-			File.Copy(file, System.IO.Path.Combine(folder, System.IO.Path.GetFileName(file)));
+			JobJson.WriteText(Kept(GateSummaryPath), summary);
 		}
+
+		JobJson.WriteText(Kept(GatePath), verdict);
+
+		string Kept(string file) => System.IO.Path.Combine(folder, System.IO.Path.GetFileName(file));
 	}
 
 	/// <summary>
 	///   Reads the summary the checks wrote in the job's worktree, <c>TestResults/summary.md</c>.
 	/// </summary>
-	/// <returns>The summary, or <see langword="null" /> when the checks wrote none.</returns>
+	/// <returns>
+	///   The summary, or <see langword="null" /> when the checks wrote none, when it's a link or in a folder below the
+	///   repository root that is one, or when it isn't a plain file: a named pipe in its place is never waited on.
+	/// </returns>
 	public string? ReadChecksSummary()
 	{
-		string summary = System.IO.Path.Combine(Worktree, "TestResults", "summary.md");
-		return File.Exists(summary) ? File.ReadAllText(summary) : null;
+		return ReadTextIfNotLinked(System.IO.Path.Combine(ResultsFolder, "summary.md"));
+	}
+
+	// For a text the Gate copies into its report, so a link never puts a file from elsewhere there. The check asks about
+	// each part of the path, and so about the file itself too.
+	private string? ReadTextIfNotLinked(string path)
+	{
+		return _folders.CheckFolder(path).ErrorCode is null ? JobJson.ReadTextIfPlain(path) : null;
 	}
 
 	/// <summary>
 	///   Reads the builder's notes, <c>build.md</c> in the job's folder, whose <c>## Fails if</c> table the Gate judges.
 	/// </summary>
-	/// <returns>The notes, or <see langword="null" /> when the job has none, as a manual job may not.</returns>
+	/// <returns>
+	///   The notes, or <see langword="null" /> when the job has none, as a manual job may not, or none that is a plain
+	///   file: a named pipe in its place is never waited on.
+	/// </returns>
 	public string? ReadBuildNotes()
 	{
-		string notes = System.IO.Path.Combine(Path, "build.md");
-		return File.Exists(notes) ? File.ReadAllText(notes) : null;
+		return JobJson.ReadTextIfPlain(System.IO.Path.Combine(Path, "build.md"));
 	}
 
 	/// <summary>
 	///   Reads the job's spec, <c>spec.md</c> in its folder, whose criteria the Gate holds the <c>## Fails if</c> table
 	///   to.
 	/// </summary>
-	/// <returns>The spec, or <see langword="null" /> when the job has none.</returns>
+	/// <returns>
+	///   The spec, or <see langword="null" /> when the job has none, or none that is a plain file: a named pipe in its
+	///   place is never waited on.
+	/// </returns>
 	public string? ReadSpec()
 	{
-		string spec = System.IO.Path.Combine(Path, "spec.md");
-		return File.Exists(spec) ? File.ReadAllText(spec) : null;
+		return JobJson.ReadTextIfPlain(System.IO.Path.Combine(Path, "spec.md"));
+	}
+
+	/// <summary>
+	///   Reads the gate's log of its last run, <c>gate.log</c>.
+	/// </summary>
+	/// <returns>
+	///   The log, or <see langword="null" /> when there's none, when it's a link or in a folder below the repository root
+	///   that is one, or when it isn't a plain file: a named pipe in its place is never waited on.
+	/// </returns>
+	public string? ReadGateLog()
+	{
+		return ReadTextIfNotLinked(GateLogPath);
 	}
 
 	/// <summary>
 	///   Reads the tests the checks reran and saw pass in the job's worktree, <c>TestResults/flaky.tsv</c>.
 	/// </summary>
-	/// <returns>Each flaky test as <c>Project: Class.Method</c>, or none when the checks listed none.</returns>
+	/// <returns>
+	///   Each flaky test as <c>Project: Class.Method</c>, or none when the checks listed none, when the list is a link or
+	///   in a folder below the repository root that is one, or when it isn't a plain file.
+	/// </returns>
 	public IReadOnlyList<string> ReadFlakyTests()
 	{
-		return FlakyTests.Read(System.IO.Path.Combine(Worktree, "TestResults"))
-			.Select(test => $"{test.Project}: {test.Method}")
-			.ToList();
+		return _folders.CheckFolder(ResultsFolder).ErrorCode is null
+			? FlakyTests.Read(ResultsFolder)
+				.Select(test => $"{test.Project}: {test.Method}")
+				.ToList()
+			: [];
 	}
 
 	/// <summary>
 	///   Removes the last gate run's report and summary, so neither outlives a run that couldn't judge the job. The
-	///   copies under <see cref="GateRunsFolder" /> stay.
+	///   copies under <see cref="GateRunsFolder" /> stay. Nothing is deleted when the job's folder, or one between the
+	///   repository root and it, is a link.
 	/// </summary>
-	public void DeleteGate()
+	/// <returns>Whether they're gone, or <c>JobFile.Unwritable</c> naming the folder that is a link.</returns>
+	public Outcome<bool> DeleteGate()
 	{
-		if (!Directory.Exists(Path))
+		Outcome<bool> folder = _folders.CheckFolder(Path);
+		if (folder.ErrorCode is not null)
 		{
-			return;
+			return folder;
 		}
 
-		File.Delete(GatePath);
-		File.Delete(GateSummaryPath);
+		if (Directory.Exists(Path))
+		{
+			File.Delete(GatePath);
+			File.Delete(GateSummaryPath);
+		}
+
+		return Outcome<bool>.Ok(true);
 	}
 
 	/// <summary>
@@ -439,9 +545,10 @@ public sealed class JobFolder
 	///   Records the job's reviewers.
 	/// </summary>
 	/// <param name="route">The reviewers and their models.</param>
+	/// <exception cref="IOException">A folder on the way to the file is a link, which the message names.</exception>
 	public void WriteRoute(JobRoute route)
 	{
-		JobJson.Write(RoutePath, route, WorkshopJson.Default.JobRoute);
+		_folders.Write(RoutePath, route, WorkshopJson.Default.JobRoute);
 	}
 
 	/// <summary>
@@ -488,9 +595,14 @@ public sealed class JobFolder
 	///   replacing any earlier copies, so the next round's answers start fresh and what sent the job back is kept.
 	/// </summary>
 	/// <param name="round">The round that's ending.</param>
+	/// <exception cref="IOException">
+	///   The round's folder, or one between the repository root and it, is a link, which the message names. No answer has
+	///   moved then.
+	/// </exception>
 	public void ArchiveRound(int round)
 	{
 		string folder = RoundFolder(round);
+		_folders.RequireFolder(folder);
 		if (!Directory.Exists(Path))
 		{
 			return;
@@ -635,20 +747,24 @@ public sealed class JobFolder
 	///   Records what the job's agents cost.
 	/// </summary>
 	/// <param name="cost">The priced runs.</param>
+	/// <exception cref="IOException">A folder on the way to the file is a link, which the message names.</exception>
 	public void WriteCost(JobCost cost)
 	{
-		JobJson.Write(CostPath, cost, WorkshopJson.Default.JobCost);
+		_folders.Write(CostPath, cost, WorkshopJson.Default.JobCost);
 	}
 
 	/// <summary>
-	///   Reads the job's Markdown and JSON files other than <c>job.json</c>, in name order: what a person reads of the job.
-	///   The diff, the gate's log and the shots aren't among them, and neither is a <c>question.json</c> that can't be
-	///   opened.
+	///   Reads the job's Markdown and JSON files other than <c>job.json</c>, in name order: what a person reads of the
+	///   job. The diff, the gate's log and the shots aren't among them. Neither is a file that is a link, whatever it
+	///   leads to, since the board shows these texts, one that isn't a plain file, such as a named pipe, which is never
+	///   waited on, or a <c>question.json</c> that can't be opened.
 	/// </summary>
-	/// <returns>Each file's name and text.</returns>
+	/// <returns>
+	///   Each file's name and text; none when the job's folder, or one between the repository root and it, is a link.
+	/// </returns>
 	public IReadOnlyList<JobFile> ReadTextFiles()
 	{
-		return Directory.Exists(Path)
+		return _folders.CheckFolder(Path).ErrorCode is null && Directory.Exists(Path)
 			? Directory.EnumerateFiles(Path)
 				.Select(System.IO.Path.GetFileName)
 				.OfType<string>()
@@ -662,22 +778,34 @@ public sealed class JobFolder
 
 	private JobFile? ReadTextFile(string name)
 	{
+		string path = System.IO.Path.Combine(Path, name);
+		if (JobJson.IsLink(path))
+		{
+			return null;
+		}
+
 		try
 		{
-			return new JobFile(name, File.ReadAllText(System.IO.Path.Combine(Path, name)));
+			return new JobFile(name, JobJson.ReadPlainText(path));
 		}
-		catch (Exception exception) when (name == QuestionFile
-			&& exception is IOException or UnauthorizedAccessException)
+		catch (Exception exception) when (exception is InvalidDataException
+			|| (name == QuestionFile && exception is IOException or UnauthorizedAccessException))
 		{
 			return null;
 		}
 	}
 
 	/// <summary>
-	///   Deletes the shots of an earlier run and their list, so the UI reviewer never sees shots of another head.
+	///   Deletes the shots of an earlier run and their list, so the UI reviewer never sees shots of another head. A link
+	///   among them is removed as a link, with nothing behind it changed.
 	/// </summary>
+	/// <exception cref="IOException">
+	///   The shots folder, or one between the repository root and it, is a link, which the message names. Nothing is
+	///   deleted then.
+	/// </exception>
 	public void ClearShots()
 	{
+		_folders.RequireFolder(ShotsFolder);
 		if (Directory.Exists(ShotsFolder))
 		{
 			Directory.Delete(ShotsFolder, recursive: true);
@@ -689,9 +817,11 @@ public sealed class JobFolder
 	/// </summary>
 	/// <param name="shot">The screenshot.</param>
 	/// <returns>Its file in the shots folder.</returns>
+	/// <exception cref="IOException">A folder on the way to the file is a link, which the message names.</exception>
 	public string ShotPath(Shot shot)
 	{
 		ArgumentNullException.ThrowIfNull(shot);
+		_folders.RequireFolder(ShotsFolder);
 		Directory.CreateDirectory(ShotsFolder);
 		return System.IO.Path.Combine(ShotsFolder, shot.File);
 	}
@@ -709,10 +839,14 @@ public sealed class JobFolder
 	///   Writes <c>shots/shots.json</c> beside the screenshots it lists.
 	/// </summary>
 	/// <param name="report">What was captured.</param>
+	/// <exception cref="IOException">A folder on the way to the file is a link, which the message names.</exception>
 	public void WriteShots(ShotReport report)
 	{
-		JobJson.Write(ShotsPath, report, WorkshopJson.Default.ShotReport);
+		_folders.Write(ShotsPath, report, WorkshopJson.Default.ShotReport);
 	}
+
+	// The checks' results in the job's worktree.
+	private string ResultsFolder => System.IO.Path.Combine(Worktree, "TestResults");
 
 	private static DateTimeOffset WrittenAt(string path)
 	{

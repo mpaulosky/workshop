@@ -49,6 +49,13 @@ public sealed class JobCosts(string repositoryRoot, string projectsFolder, Price
 	/// <inheritdoc />
 	public async Task<Outcome<JobCost>> WriteAsync(int issue, CancellationToken cancellationToken)
 	{
+		JobFolders folders = new(repositoryRoot);
+		JobFolder folder = folders.For(issue);
+		if (folders.Refusal<JobCost>(folder.Path) is Outcome<JobCost> linked)
+		{
+			return linked;
+		}
+
 		string? reading = null;
 		try
 		{
@@ -67,7 +74,7 @@ public sealed class JobCosts(string repositoryRoot, string projectsFolder, Price
 
 			reading = null;
 			JobCost job = new(issue, runs.Sum(run => run.Usd), runs, [.. unpriced], mayBeTooLow);
-			new JobFolders(repositoryRoot).For(issue).WriteCost(job);
+			folder.WriteCost(job);
 			return Outcome<JobCost>.Ok(job);
 		}
 		catch (Exception exception) when (exception is not OperationCanceledException)
@@ -208,7 +215,7 @@ public sealed class JobCosts(string repositoryRoot, string projectsFolder, Price
 	// Where the link at this path leads, with every symbolic link on the way followed, each from its folder's real place,
 	// as opening it does; the path itself when it's no link. A loop of links throws IOException, and so does a link whose
 	// target's name isn't UTF-8: .NET reads U+FFFD in it, which names another file or none.
-	private static string RealPath(string path)
+	internal static string RealPath(string path)
 	{
 		int links = 0;
 		return new FileInfo(path).LinkTarget is null ? path : Follow(Path.GetFullPath(path));

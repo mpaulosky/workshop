@@ -20,7 +20,8 @@ public interface IJobCosts
 	/// <param name="issue">The job's issue.</param>
 	/// <param name="cancellationToken">Stops the reads.</param>
 	/// <returns>
-	///   The cost it wrote, or why it wrote none, such as <c>Cost.Unreadable</c> for a transcript it can't read.
+	///   The cost it wrote, or why it wrote none, such as <c>Cost.Unreadable</c> for a transcript it can't read, or
+	///   <c>JobFile.Unwritable</c> when the job's folder, or one between the repository root and it, is a link.
 	/// </returns>
 	Task<Outcome<JobCost>> WriteAsync(int issue, CancellationToken cancellationToken);
 }

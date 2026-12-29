@@ -18,6 +18,7 @@ using Workshop.Costs;
 using Workshop.Dashboards;
 using Workshop.Issues;
 using Workshop.Jobs;
+using Workshop.Tests.Unit.Jobs;
 
 namespace Workshop.Tests.Unit.Dashboards;
 
@@ -79,6 +80,73 @@ public sealed class DashboardCliTests : IDisposable
 		(await File.ReadAllTextAsync(page, TestContext.Current.CancellationToken)).Should().Contain("Add User search")
 			.And.Contain("""<span data-cost="42">$1.25</span>""");
 		_output.ToString().Should().Contain($"DASHBOARD {page}");
+	}
+
+	[Theory]
+	[InlineData(true)]
+	[InlineData(false)]
+	public async Task RunAsync_LinkAtThePagesName_ReplacesTheLinkAndLeavesItsTarget(bool targetExists)
+	{
+		// Arrange
+		JobFolder folder = new JobFolders(_root.Path).For(42);
+		folder.WriteJob(Job.Start(42, "Add User search"));
+		folder.WriteCost(new JobCost(42, 1.25m, [new AgentRunCost("workshop-builder", "#42 builder", 1, 1, 1.25m)], []));
+		string page = Path.Combine(Jobs, "dashboard.html");
+		PlantedLink link = new(page, Path.Combine(_root.Path, "other.txt"), targetExists);
+		DashboardCli cli = Cli(WorkshopConfig.DefaultDashboardPort);
+
+		// Act
+		int exitCode = await cli.RunAsync([], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		link.ShouldBeReplacedAndItsTargetLeft();
+		(await File.ReadAllTextAsync(page, TestContext.Current.CancellationToken))
+			.Should().Contain("""<span data-cost="42">$1.25</span>""");
+	}
+
+	[Theory]
+	[InlineData("factory", true)]
+	[InlineData("factory/jobs", true)]
+	[InlineData("factory/jobs", false)]
+	public async Task RunAsync_LinkedFolderAboveThePage_ExitsOneAndWritesNothing(string linked, bool targetExists)
+	{
+		// Arrange
+		if (targetExists)
+		{
+			new JobFolders(_root.Path).For(42).WriteJob(Job.Start(42, "Add User search"));
+		}
+
+		string folder = Path.Combine(_root.Path, linked);
+		LinkedFolder link = new(folder, Path.Combine(_root.Path, "elsewhere"), targetExists);
+		DashboardCli cli = Cli(WorkshopConfig.DefaultDashboardPort);
+
+		// Act
+		int exitCode = await cli.RunAsync([], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(1);
+		_error.ToString().Should().StartWith($"dashboard: {folder} is a link, ");
+		_output.ToString().Should().BeEmpty();
+		link.ShouldBeLeftWithItsTarget();
+	}
+
+	[Fact]
+	public async Task RunAsync_AlreadyCancelled_LeavesTheEarlierPage()
+	{
+		// Arrange
+		Directory.CreateDirectory(Jobs);
+		string page = Path.Combine(Jobs, "dashboard.html");
+		await File.WriteAllTextAsync(page, "the earlier page", TestContext.Current.CancellationToken);
+		DashboardCli cli = Cli(WorkshopConfig.DefaultDashboardPort);
+
+		// Act
+		Func<Task> run = () => cli.RunAsync([], new CancellationToken(canceled: true));
+
+		// Assert
+		await run.Should().ThrowAsync<OperationCanceledException>();
+		(await File.ReadAllTextAsync(page, TestContext.Current.CancellationToken)).Should().Be("the earlier page");
+		Directory.GetFileSystemEntries(Jobs).Should().Equal(page);
 	}
 
 	[Fact]

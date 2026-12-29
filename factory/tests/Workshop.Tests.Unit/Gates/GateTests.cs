@@ -16,6 +16,7 @@ using Workshop.Config;
 using Workshop.Gates;
 using Workshop.Issues;
 using Workshop.Jobs;
+using Workshop.Tests.Unit.Jobs;
 
 namespace Workshop.Tests.Unit.Gates;
 
@@ -1912,6 +1913,56 @@ public sealed class GateTests : IDisposable
 			Arg.Is<IReadOnlyList<string>>(args => IsRemoveOf(args, worktree)),
 			Arg.Is<IReadOnlyDictionary<string, string>>(variables => AreTheVariables(variables)),
 			Arg.Any<CancellationToken>());
+	}
+
+	[Theory]
+	[InlineData(true)]
+	[InlineData(false)]
+	public async Task BaselineAsync_ChecksFailWithALinkAtTheLogsName_ReplacesTheLinkAndLeavesItsTarget(bool targetExists)
+	{
+		// Arrange
+		MainCheckout();
+		_scripts.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(1, "Test run summary: Failed!\n", "error CS1002: ; expected\n"));
+		string log = Path.Combine(_folders.Root, "main-tests.log");
+		PlantedLink link = new(log, Path.Combine(_pushes.Path, "other.txt"), targetExists);
+
+		// Act
+		Outcome<TestBaseline> outcome = await _sut.BaselineAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Gate.ChecksFailed");
+		link.ShouldBeReplacedAndItsTargetLeft();
+		(await File.ReadAllTextAsync(log, TestContext.Current.CancellationToken))
+			.Should().Be("Test run summary: Failed!\nerror CS1002: ; expected\n");
+	}
+
+	[Theory]
+	[InlineData("factory", true)]
+	[InlineData("factory/jobs", true)]
+	[InlineData("factory/jobs", false)]
+	public async Task BaselineAsync_ChecksFailUnderALinkedFolder_IsRefusedAndWritesNoLog(
+		string linked, bool targetExists)
+	{
+		// Arrange
+		MainCheckout();
+		_scripts.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(1, "Test run summary: Failed!\n", "error CS1002: ; expected\n"));
+		string folder = Path.Combine(_root.Path, linked);
+		if (!targetExists)
+		{
+			Directory.Delete(folder, recursive: true);
+		}
+
+		LinkedFolder link = new(folder, Path.Combine(_pushes.Path, "elsewhere"), targetExists);
+
+		// Act
+		Outcome<TestBaseline> outcome = await _sut.BaselineAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Gate.ChecksFailed");
+		outcome.Message.Should().Contain($"{folder} is a link, ").And.NotContain("main-tests.log");
+		link.ShouldBeLeftWithItsTarget();
 	}
 
 	[Fact]
@@ -4662,6 +4713,161 @@ public sealed class GateTests : IDisposable
 		Folder.ReadGate().Value.Should().BeEquivalentTo(new { Head, Passed = true, At = FixedTime.Noon });
 	}
 
+	[Theory]
+	[InlineData("pipe")]
+	[InlineData("pipe of mode 0444")]
+	[InlineData("link to a pipe")]
+	[InlineData("socket")]
+	public async Task GateJobAsync_NamedPipeAtTheGateLog_RunsTheChecksAgainWithoutWaiting(string what)
+	{
+		// Arrange
+		_origin.Answer = FixedOrigin.At(Base).Answer; // GitHub's main isn't the branch's head.
+		await IntakeAsync(JobKind.Feature);
+		await GateAsync();
+		_checks.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(0, PassingChecks(7, 5), string.Empty));
+		await PlantedFiles.PipeAtAsync(Folder.GateLogPath, what, _pushes.Path);
+
+		// Act
+		Outcome<GateRun> outcome = await WithinPipeWaitAsync(() => GateAsync());
+
+		// Assert
+		outcome.Value.Should().BeEquivalentTo(new { Head, Passed = true, ReusedFrom = (DateTimeOffset?)null });
+		new FileInfo(Folder.GateLogPath).LinkTarget.Should().BeNull();
+		(await PlantedFiles.IsPipeAsync(Folder.GateLogPath)).Should().BeFalse();
+		(await GateLogAsync()).Should().Be(FreshLog);
+	}
+
+	[Theory]
+	[InlineData("outside the repository")]
+	[InlineData("in the job's folder")]
+	[InlineData("missing")]
+	public async Task GateJobAsync_LinkAtTheGateLog_RunsTheChecksAgain(string target)
+	{
+		// Arrange
+		_origin.Answer = FixedOrigin.At(Base).Answer; // GitHub's main isn't the branch's head.
+		await IntakeAsync(JobKind.Feature);
+		await GateAsync();
+		_checks.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(0, PassingChecks(7, 5), string.Empty));
+		string theirs = Path.Combine(target == "in the job's folder" ? Folder.Path : _pushes.Path, "theirs.log");
+		string text = PassingChecks(7, 6); // One line of it isn't the new run's.
+		if (target != "missing")
+		{
+			await File.WriteAllTextAsync(theirs, text, TestContext.Current.CancellationToken);
+		}
+
+		File.Delete(Folder.GateLogPath);
+		File.CreateSymbolicLink(Folder.GateLogPath, theirs);
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value.Should().BeEquivalentTo(new { Head, Passed = true, ReusedFrom = (DateTimeOffset?)null });
+		new FileInfo(Folder.GateLogPath).LinkTarget.Should().BeNull();
+		(await GateLogAsync()).Should().Be(FreshLog);
+		(await File.ReadAllTextAsync(
+			Path.Combine(Folder.GateRunsFolder, "2", "gate.log"), TestContext.Current.CancellationToken))
+			.Should().Be(FreshLog);
+		File.Exists(theirs).Should().Be(target != "missing");
+		if (target != "missing")
+		{
+			(await File.ReadAllTextAsync(theirs, TestContext.Current.CancellationToken)).Should().Be(text);
+		}
+	}
+
+	// The branch changes only a test, so it passes without a coverage report.
+	[Theory]
+	[InlineData("summary.md", false)]
+	[InlineData("flaky.tsv", false)]
+	[InlineData("", false)]
+	[InlineData("summary.md", true)]
+	[InlineData("flaky.tsv", true)]
+	public async Task GateJobAsync_LinkedTestResults_CopiesNoOutsideText(string linked, bool reused)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(linked);
+		const string Marker = "an-outside-text";
+		_origin.Answer = FixedOrigin.At(Base).Answer; // GitHub's main isn't the branch's head.
+		await IntakeAsync(JobKind.Feature);
+		Diff("A\0tests/UI.Tests.Unit/ProgramTests.cs\0");
+		Commits(("t1", "tests/UI.Tests.Unit/ProgramTests.cs"));
+		if (reused)
+		{
+			await GateAsync();
+		}
+
+		string outside = Path.Combine(_pushes.Path, "outside");
+		Directory.CreateDirectory(outside);
+		await File.WriteAllTextAsync(
+			Path.Combine(outside, "summary.md"), $"## {Marker}\n", TestContext.Current.CancellationToken);
+		await File.WriteAllTextAsync(
+			Path.Combine(outside, "flaky.tsv"), $"{Marker}\t{Marker}.PageTests.Loads\n",
+			TestContext.Current.CancellationToken);
+		string[] before = LinkedFolder.Contents(outside);
+		string results = Path.Combine(Worktree, "TestResults");
+		Directory.Delete(results, recursive: true);
+		if (linked.Length == 0)
+		{
+			Directory.CreateSymbolicLink(results, outside);
+		}
+		else
+		{
+			Directory.CreateDirectory(results);
+			File.CreateSymbolicLink(Path.Combine(results, linked), Path.Combine(outside, linked));
+		}
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value.Should().BeEquivalentTo(
+			new { Head, Passed = true, ReusedFrom = reused ? (DateTimeOffset?)FixedTime.Noon : null });
+		File.Exists(Folder.GateSummaryPath).Should().BeFalse();
+		Folder.ReadGate().Value!.FlakyTests.Should().BeEmpty();
+		LinkedFolder.Contents(Folder.Path).Should().NotContain(
+			entry => entry.Contains(Marker, StringComparison.Ordinal));
+		LinkedFolder.Contents(outside).Should().Equal(before);
+	}
+
+	// The checks link the job's folder themselves in the row that says so.
+	[Theory]
+	[InlineData("factory", false)]
+	[InlineData("factory/jobs", false)]
+	[InlineData("factory/jobs/42", false)]
+	[InlineData("factory/jobs/42/gates", false)]
+	[InlineData("factory/jobs/42", true)]
+	public async Task GateJobAsync_LinkedJobFolder_IsRefusedAndWritesNothingInItsTarget(string linked, bool byTheChecks)
+	{
+		// Arrange
+		Git("push", new CommandResult(0, string.Empty, string.Empty));
+		await EarlierReportAsync();
+		string folder = Path.Combine(_root.Path, linked);
+		LinkedFolder? link = byTheChecks ? null : Link();
+		_checks.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
+			.Returns(_ =>
+			{
+				link ??= Link();
+				return new CommandResult(0, PassingChecks(6, 4), string.Empty);
+			});
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync(push: true);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("JobFile.Unwritable");
+		outcome.Message.Should().StartWith($"{folder} is a link, ");
+		link!.ShouldBeLeftWithItsTarget();
+		Recorded("push").Should().BeEmpty();
+		if (!byTheChecks && linked != "factory/jobs/42/gates")
+		{
+			await _checks.DidNotReceiveWithAnyArgs().RunAsync(default!, TestContext.Current.CancellationToken);
+		}
+
+		LinkedFolder Link() => new(folder, Path.Combine(_pushes.Path, "elsewhere"));
+	}
+
 	[Fact]
 	public async Task GateJobAsync_Pass_RecordsMainTheTierAndTheIntakeItJudgedBy()
 	{
@@ -6458,6 +6664,39 @@ public sealed class GateTests : IDisposable
 		(await ReadRecordAsync()).Should().Be($"{Tree} 57\n");
 		_git.ReceivedCalls().Should().BeEmpty();
 		_scripts.ReceivedCalls().Should().BeEmpty();
+	}
+
+	[Theory]
+	[InlineData("factory", false)]
+	[InlineData("factory/jobs", false)]
+	[InlineData("factory", true)]
+	[InlineData("factory/jobs", true)]
+	public async Task BaselineAsync_CountUnderALinkedFolder_IsRefusedAndSavesNothing(string linked, bool reused)
+	{
+		// Arrange
+		MainCheckout();
+		GitHubsMain(Verified, Tree);
+		if (reused)
+		{
+			await RecordAsync($"{Tree} 57\n");
+		}
+
+		string earlier = Path.Combine(_root.Path, "factory", "jobs", "main-tests.json");
+		Directory.CreateDirectory(Path.GetDirectoryName(earlier)!); // The count's own folder.
+		await File.WriteAllTextAsync(earlier, "the earlier count", TestContext.Current.CancellationToken);
+		string folder = Path.Combine(_root.Path, linked);
+		LinkedFolder link = new(folder, Path.Combine(_pushes.Path, "elsewhere"));
+
+		// Act
+		Outcome<TestBaseline> outcome =
+			await GateRecording(_tested.Path).BaselineAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value.Should().BeNull();
+		outcome.ErrorCode.Should().Be("JobFile.Unwritable");
+		outcome.Message.Should().Contain($"{folder} is a link");
+		link.ShouldBeLeftWithItsTarget();
+		await _scripts.ReceivedWithAnyArgs(reused ? 0 : 1).RunAsync(default!, TestContext.Current.CancellationToken);
 	}
 
 	// Agents write factory/jobs/, and a job's commands the repository's root: a count kept there could be forged.
