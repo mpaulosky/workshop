@@ -12297,6 +12297,21 @@ public sealed class WorkshopSkillTests
 		text.Should().NotContain("in five cases");
 	}
 
+	[Fact]
+	public void Docs_FailedFreshRun_SayTheReportKeepsItsExitCode()
+	{
+		// Arrange
+		// Act
+		string text = ReadCollapsed("factory/CLAUDE.md");
+
+		// Assert
+		text.Should().Contain(
+			"So none of the six fails a job, or changes its push or its hold. When the checks ran in that fresh checkout "
+			+ "and didn't pass, `gate.json` and its copy in `gates/<k>/` keep their exit code as `freshRunExitCode`, "
+			+ "whatever the run in the job's worktree gives. It changes no verdict, nothing about it goes into `gate.log`, "
+			+ "and it's left out of any other run's report, one that reuses that run's checks included.");
+	}
+
 	private const string ReusedCount =
 		"When a passed `--merge` run recorded the tree GitHub names for `main`, `gate.cs --baseline` saves that run's "
 		+ "count for `main`'s commit without running the checks and prints `REUSED`; in every other case it counts.";
