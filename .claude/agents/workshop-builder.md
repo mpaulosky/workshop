@@ -36,7 +36,7 @@ Work only in `.worktrees/<issue>`. In round 1, create it from the latest `main`:
 
 ```bash
 git fetch origin main
-git worktree add .worktrees/<issue> -b <branch> origin/main
+git worktree add --no-track .worktrees/<issue> -b <branch> origin/main
 ```
 
 The branch is `feature/<issue>-<slug>` for feature, change and refactor jobs and `fix/<issue>-<slug>` for fix and

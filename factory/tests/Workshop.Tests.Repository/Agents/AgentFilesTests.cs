@@ -96,6 +96,34 @@ public sealed partial class AgentFilesTests
 			.And.Contain("stop when the lead asks you to shut down");
 	}
 
+	// While a sandboxed command runs, its placeholder locks the main checkout's git config, and an add that saves the
+	// branch's upstream there fails.
+	[Theory]
+	[InlineData("locked", true)]
+	[InlineData("unlocked", false)]
+	[InlineData("locked-always", true)]
+	public async Task WorktreeAdd_BuildersCommandWithTheConfigLocked_MakesTheWorktreeAndWritesNoConfig(
+		string row, bool locked)
+	{
+		// Arrange
+		string text = await File.ReadAllTextAsync(
+			Path.Combine(RepositoryRoot.Find(), ".claude", "agents", "workshop-builder.md"),
+			TestContext.Current.CancellationToken);
+		string block = SkillText.Between(
+			SkillText.Between(text, "## The worktree\n", "\n## Test-first"), "```bash\n", "\n```");
+		string line = block.Split('\n').Where(line => line.StartsWith("git worktree add", StringComparison.Ordinal))
+			.Should().ContainSingle().Subject;
+		string script =
+			line.Replace("<issue>", "7", StringComparison.Ordinal).Replace("<branch>", "fix/7-x", StringComparison.Ordinal);
+
+		// Act
+		BranchReviewSkillTests.AddUnderTheLock added = await BranchReviewSkillTests.AddUnderTheLockAsync(script, row);
+
+		// Assert
+		added.ShouldMakeTheWorktreeAndWriteNoConfig(locked);
+		line.Should().Be("git worktree add --no-track .worktrees/<issue> -b <branch> origin/main");
+	}
+
 	// The one piece of wording that is tested: shoot.cs writes its report beside the screenshots, and a UI reviewer sent
 	// anywhere else reviews without knowing which routes were skipped.
 	[Fact]
