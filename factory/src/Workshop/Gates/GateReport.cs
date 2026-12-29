@@ -74,10 +74,10 @@ namespace Workshop.Gates;
 ///   job change; left out when there are none.
 /// </param>
 /// <param name="FreshRunExitCode">
-///   The exit code of the checks that ran in a fresh checkout of the judged commit and didn't pass, whatever the run in
-///   the job's worktree then gave, which alone decides. It's a record only: it changes no verdict. Left out when no such
-///   run failed, as in a run that reused an earlier one's checks, and <see langword="null" /> in a report written before
-///   the Gate kept it.
+///   The exit code of the checks that ran in a fresh checkout of the judged commit and didn't pass, whatever the run
+///   in the job's worktree then gave. It's a record only: it changes no verdict. Left out when no such run failed, as
+///   in a run that reused an earlier one's checks, and <see langword="null" /> in a report written before the Gate
+///   kept it.
 /// </param>
 public sealed record GateReport(
 	int Issue,
