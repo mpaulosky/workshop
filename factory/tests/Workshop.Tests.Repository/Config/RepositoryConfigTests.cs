@@ -1054,6 +1054,10 @@ public sealed class RepositoryConfigTests
 	[InlineData("a reused process id's record")]
 	[InlineData("a live process's record of another boot")]
 	[InlineData("a live process's record with the boot id cut short")]
+	[InlineData("a live process's record with a longer boot id")]
+	[InlineData("a live process's record with the boot id in upper case")]
+	[InlineData("a live process's record with the start time cut short")]
+	[InlineData("a live process's record with a longer start time")]
 	[InlineData("a live process's record without a boot id")]
 	[InlineData("a record of another boot and stat: missing")]
 	[InlineData("a file named notes", "notes")]
@@ -1073,6 +1077,7 @@ public sealed class RepositoryConfigTests
 	[InlineData("a dangling link named by a gone process id")]
 	[InlineData("a folder that can't be listed", "7000")]
 	[InlineData("2000 gone records and both at once")]
+	[InlineData(SecondRecordsMeanwhile)]
 	public async Task TeamMessageHook_TwoLeadsRecord_BothPassAndRecordsOfGoneProcessesGo(
 		string row, params string[] kept)
 	{
@@ -1083,27 +1088,40 @@ public sealed class RepositoryConfigTests
 		hook.AddProcess(400, 1, 23456, "claude");
 		hook.AddProcess(500, 400, 23499, "/bin/sh", "-c", "the hook");
 		await AddOtherEntriesAsync(hook, row);
-		Vanishing? vanishing = row switch
+		Interference? interference = row switch
 		{
 			"a record that vanishes before it's read" => new("listdir", "600"),
 			"a record that vanishes before it's removed" => new("unlink", "6000"),
+			SecondRecordsMeanwhile => new("unlink and wait", "400"),
 			_ => null,
 		};
 		Dictionary<string, string> before = kept.Where(name => name != "6000")
 			.ToDictionary(name => name, name => TeamMessageHook.TextOf(Path.Combine(hook.Records, name)));
 		if (row == "a folder that can't be listed")
 		{
-			hook.DenyListingTheRecords();
+			TeamMessageHook.DenyListing(hook.Records);
 		}
 
 		// Act
-		Task<HookResult> firstRun = hook.RunAsync(["--record"], "", 300, vanishing);
-		if (row != "2000 gone records and both at once")
+		Task<HookResult> firstRun = hook.RunAsync(["--record"], "", 300, interference);
+		if (row == SecondRecordsMeanwhile)
+		{
+			await hook.WaitForTheMarkAsync(firstRun);
+		}
+		else if (row != "2000 gone records and both at once")
 		{
 			await firstRun;
 		}
 
-		HookResult second = await hook.RunAsync(["--record"], "", 500);
+		Task<HookResult> secondRun = hook.RunAsync(["--record"], "", 500);
+		if (row == SecondRecordsMeanwhile)
+		{
+			// The second lead waits for the first one, so it can't be awaited: it only gets the time it would need.
+			await Task.WhenAny(secondRun, Task.Delay(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken));
+			hook.EndTheWait();
+		}
+
+		HookResult second = await secondRun;
 		HookResult first = await firstRun;
 		HookResult firstMessage = await hook.MessageAsync("job-6", 300);
 		HookResult secondMessage = await hook.MessageAsync("job-6", 500);
@@ -1113,9 +1131,9 @@ public sealed class RepositoryConfigTests
 		second.Should().Be(new HookResult(0, "RECORDED 400\n", ""));
 		firstMessage.Should().Be(new HookResult(0, "", ""));
 		secondMessage.Should().Be(new HookResult(0, "", ""));
-		hook.AllowListingTheRecords();
+		hook.AllowListing();
 		hook.TakeNameThatIsNotUtf8().Should().Be(row == "a name that isn't UTF-8", "a name that is no process id stays");
-		File.Exists(hook.VanishedMark).Should().Be(vanishing is not null, "the hook makes the call the row wraps");
+		File.Exists(hook.InterferenceMark).Should().Be(interference is not null, "the hook makes the call the row wraps");
 		string[] leftOpen = row.StartsWith("odd: ", StringComparison.Ordinal) ? ["600", "6000"]
 			: row == "a dangling link named by a gone process id" ? ["6000"] : [];
 		TeamMessageHook.EntriesOf(hook.Records).Except(leftOpen).Should().BeEquivalentTo(["200", "400", .. kept]);
@@ -1129,6 +1147,10 @@ public sealed class RepositoryConfigTests
 			TeamMessageHook.TextOf(Path.Combine(hook.Records, "6000", "inside")).Should().Be("mine\n");
 		}
 	}
+
+	// The second lead's process id has a stale record, and that lead records itself right before the first one's cleanup
+	// removes the stale record.
+	private const string SecondRecordsMeanwhile = "a stale record its lead replaces before it's removed";
 
 	// What a row has in the records folder beside the two leads' own records. Process 600 is live, and 6000 to 9999 are
 	// gone.
@@ -1155,6 +1177,21 @@ public sealed class RepositoryConfigTests
 				return;
 			case "a live process's record with the boot id cut short":
 				hook.WriteRecord("600", $"600 777 {BootId[..^1]}\n");
+				return;
+			case "a live process's record with a longer boot id":
+				hook.WriteRecord("600", $"600 777 {BootId}0\n");
+				return;
+			case "a live process's record with the boot id in upper case":
+				hook.WriteRecord("600", $"600 777 {BootId.ToUpperInvariant()}\n");
+				return;
+			case "a live process's record with the start time cut short":
+				hook.WriteRecord("600", $"600 77 {BootId}\n");
+				return;
+			case "a live process's record with a longer start time":
+				hook.WriteRecord("600", $"600 7770 {BootId}\n");
+				return;
+			case SecondRecordsMeanwhile:
+				hook.WriteRecord("400", $"400 1 {BootId}\n");
 				return;
 			case "a live process's record without a boot id":
 				hook.WriteRecord("600", "600 777\n");
@@ -1227,6 +1264,8 @@ public sealed class RepositoryConfigTests
 	[InlineData("a Claude with --parent-session-id")]
 	[InlineData("no Claude up to the top of the tree")]
 	[InlineData("a plain file in the place of .cache", null, false)]
+	[InlineData("a folder that can't be opened for the lock")]
+	[InlineData("a lock the system refuses")]
 	[InlineData("a blank HOME", NoHome)]
 	[InlineData("a relative HOME", NoHome)]
 	[InlineData("stat: missing", NoStartTime)]
@@ -1281,6 +1320,9 @@ public sealed class RepositoryConfigTests
 			case "a plain file in the place of .cache":
 				TeamMessageHook.WriteText(cache, "mine\n");
 				break;
+			case "a folder that can't be opened for the lock":
+				TeamMessageHook.DenyListing(Path.GetDirectoryName(hook.Records)!);
+				break;
 			case "a blank HOME":
 				hook.HomeVariable = "";
 				break;
@@ -1292,11 +1334,14 @@ public sealed class RepositoryConfigTests
 				break;
 		}
 
+		Interference? interference = row == "a lock the system refuses" ? new("flock", "") : null;
+
 		// Act
-		HookResult result = await hook.RunAsync(["--record"], "");
+		HookResult result = await hook.RunAsync(["--record"], "", 300, interference);
 
 		// Assert
 		ShouldHaveFailedWithAReason(result);
+		hook.AllowListing();
 		if (reason is not null)
 		{
 			result.StandardError.Should().Be(reason);
@@ -1510,9 +1555,10 @@ public sealed class RepositoryConfigTests
 
 	private sealed record HookResult(int ExitCode, string StandardOutput, string StandardError);
 
-	// A record another lead's cleanup removes while this one runs: right after the hook lists the folder (listdir), or
-	// right before it removes that file (unlink).
-	private sealed record Vanishing(string Call, string Name);
+	// What happens to a record while the hook runs, at one call of its own. It's removed as another lead's cleanup would,
+	// right after the hook lists the folder (listdir) or right before it removes that file (unlink), or the hook waits
+	// right before it removes that file (unlink and wait). With flock, the system refuses every lock.
+	private sealed record Interference(string Call, string Name);
 
 	// The real message hook, copied into a checkout named sample-repo, with a home folder of its own and a fake process
 	// tree laid out as /proc has it. Process 300 is the shell that runs the hook, as Claude Code runs one.
@@ -1520,39 +1566,56 @@ public sealed class RepositoryConfigTests
 	{
 		// Loads the hook as a module and sets its tree, since it takes that from nothing a caller could set.
 		private const string OnAFakeTree = """
+			import errno
 			import importlib.util
 			import os
 			import sys
+			import time
 
 			sys.dont_write_bytecode = True
 			spec = importlib.util.spec_from_file_location("team_message", sys.argv[1])
 			hook = importlib.util.module_from_spec(spec)
 			spec.loader.exec_module(hook)
 			hook.ROOT, hook.START = sys.argv[2], int(sys.argv[3])
-			call, vanishing, mark = sys.argv[4:7]
+			call, record, mark = sys.argv[4:7]
 			sys.argv = [sys.argv[1], *sys.argv[7:]]
 			if call:
 			    listdir, unlink = os.listdir, os.unlink
 
 			    def vanish():
-			        unlink(vanishing)
+			        unlink(record)
 			        open(mark, "x").close()
 
 			    def listdir_then_vanish(folder):
 			        names = listdir(folder)
-			        if folder == os.path.dirname(vanishing):
+			        if folder == os.path.dirname(record):
 			            vanish()
 			        return names
 
 			    def vanish_then_unlink(path):
-			        if path == vanishing:
+			        if path == record:
 			            vanish()
 			        unlink(path)
 
+			    def wait_then_unlink(path):
+			        if path == record:
+			            open(mark, "x").close()
+			            while not os.path.exists(mark + "-over"):
+			                time.sleep(0.01)
+			        unlink(path)
+
+			    def refuse_the_lock(*_):
+			        raise OSError(errno.ENOLCK, "No locks available")
+
 			    if call == "listdir":
 			        os.listdir = listdir_then_vanish
-			    else:
+			    elif call == "unlink":
 			        os.unlink = vanish_then_unlink
+			    elif call == "unlink and wait":
+			        os.unlink = wait_then_unlink
+			    else:
+			        import fcntl
+			        fcntl.flock = refuse_the_lock
 			sys.exit(hook.main())
 			""";
 
@@ -1589,8 +1652,8 @@ public sealed class RepositoryConfigTests
 
 		public string Records => Path.Combine(Scratch, "home", ".cache", "workshop-team-leads", "sample-repo");
 
-		// There once a record vanished as a row asked for.
-		public string VanishedMark => Path.Combine(Scratch, "vanished");
+		// There once the hook made the call a row interferes with, at that row's record.
+		public string InterferenceMark => Path.Combine(Scratch, "interfered");
 
 		private string Tree => Path.Combine(Scratch, "proc");
 
@@ -1667,19 +1730,31 @@ public sealed class RepositoryConfigTests
 		}
 
 		// Mode 0300: files can be made and removed there, and not listed.
-		public void DenyListingTheRecords()
+		public static void DenyListing(string folder)
 		{
-			SetMode(Records, UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-			Assert.SkipWhen(Opens(() => EntriesOf(Records)), "A folder's mode doesn't stop this user.");
+			SetMode(folder, UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+			Assert.SkipWhen(Opens(() => EntriesOf(folder)), "A folder's mode doesn't stop this user.");
 		}
 
-		public void AllowListingTheRecords()
+		// Gives every folder down to the records its owner's full mode back.
+		public void AllowListing()
 		{
-			if (Directory.Exists(Records))
+			foreach (string folder in RecordFolders.Where(Directory.Exists))
 			{
-				SetMode(Records, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+				SetMode(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
 			}
 		}
+
+		// Waits until a run that interferes with "unlink and wait" stands right before it removes the record.
+		public async Task WaitForTheMarkAsync(Task run)
+		{
+			while (!File.Exists(InterferenceMark) && !run.IsCompleted)
+			{
+				await Task.Delay(TimeSpan.FromMilliseconds(10), TestContext.Current.CancellationToken);
+			}
+		}
+
+		public void EndTheWait() => WriteText(InterferenceMark + "-over", "");
 
 		// .NET can neither make nor remove a name that isn't UTF-8, so bash does both.
 		public void MakeNameThatIsNotUtf8() => Assert.SkipUnless(
@@ -1764,14 +1839,14 @@ public sealed class RepositoryConfigTests
 		// Runs the hook on the fake tree as the child of process <start>. A null stdin is held open, with nothing written
 		// to it, until the hook has exited.
 		public Task<HookResult> RunAsync(
-			string[] arguments, string? stdin, int start = 300, Vanishing? vanishing = null)
+			string[] arguments, string? stdin, int start = 300, Interference? interference = null)
 		{
-			string[] vanish = vanishing is null
+			string[] interfere = interference is null
 				? ["", "", ""]
-				: [vanishing.Call, Path.Combine(Records, vanishing.Name), VanishedMark];
+				: [interference.Call, Path.Combine(Records, interference.Name), InterferenceMark];
 			return RunAsync(
 				new ProcessStartInfo(
-					"python3", ["-I", "-c", OnAFakeTree, HookIn(Checkout), Tree, $"{start}", .. vanish, .. arguments]),
+					"python3", ["-I", "-c", OnAFakeTree, HookIn(Checkout), Tree, $"{start}", .. interfere, .. arguments]),
 				stdin);
 		}
 
@@ -1793,7 +1868,7 @@ public sealed class RepositoryConfigTests
 
 		public void Dispose()
 		{
-			AllowListingTheRecords();
+			AllowListing();
 			TakeNameThatIsNotUtf8();
 			Directory.Delete(Scratch, recursive: true);
 		}
