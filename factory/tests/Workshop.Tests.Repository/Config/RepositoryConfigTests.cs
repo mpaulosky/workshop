@@ -763,8 +763,8 @@ public sealed class RepositoryConfigTests
 	// The message hook's general reason, which every refusal of a call it judged ends with.
 	private const string TeamGeneralReason =
 		"SendMessage reaches only a team's members: the lead may message a job's teammate (job-<n>), and anyone the "
-		+ "team's lead (team-lead). To have another agent go on, start a fresh agent with a prompt that says what to do, as "
-		+ "the Workshop does for a reviewer whose answer was cut off.\n";
+		+ "team's lead (team-lead). To have another agent go on, start a fresh agent with a prompt that says what to do, "
+		+ "as the Workshop does for a reviewer whose answer was cut off.\n";
 
 	private const string UnrecordedSender =
 		"SendMessage to \"job-6\" refused: the sender isn't a recorded lead, and only the lead messages a job. "
