@@ -59,14 +59,24 @@ and once with the changed ones, on the model the job used:
 2. For an agent that reads the code (intake, spec), check out the commit before the job's pull request merged in a
    folder of its own inside step 1's private folder: `worktree add --detach '<step 1's folder>/<issue>' <merge
    commit>^`, through the safe git command (`.claude/skills/branch-review/SKILL.md`, section 1) for `.`, and never
-   through plain git, which runs the programs the checkout's git config names. When the add fails, stop that job's
-   replay: copy nothing, spawn no agent for it and tell the person. Then copy the job's input files from
-   `factory/jobs/<issue>/` into that checkout, outside the sandbox. A job's commands can write that folder, so copy only
-   regular files, each with `command cp -P`, and never follow a link. Before the copy, check that neither `factory/jobs`
-   nor the job's folder is a link and that each file is a regular file and no link, and after it check each copy the
-   same way. When a check or a copy fails, stop that job's replay: spawn no agent for it and tell the person. Never put
-   the checkout or the copies anywhere else. A reviewer or approver reads `review.diff` and the job's files, and needs
-   no checkout.
+   through plain git, which runs the programs the checkout's git config names. For this add alone, put these lines right
+   after the opening parenthesis of that command's block, so git ignores the replace refs, the grafts file and the
+   commit-graph in the checkout's `.git`. A job's commands can write all three, which could give the checkout another
+   commit or other files:
+
+   ```bash
+   n=${GIT_CONFIG_COUNT:-0}
+   export GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null GIT_CONFIG_COUNT=$((n + 1))
+   export "GIT_CONFIG_KEY_$n=core.commitGraph" "GIT_CONFIG_VALUE_$n=false"
+   ```
+
+   When the add fails, stop that job's replay: copy nothing, spawn no agent for it and tell the person. Then copy the
+   job's input files from `factory/jobs/<issue>/` into that checkout, outside the sandbox. A job's commands can write
+   that folder, so copy only regular files, each with `command cp -P`, and never follow a link. Before the copy, check
+   that neither `factory/jobs` nor the job's folder is a link and that each file is a regular file and no link, and
+   after it check each copy the same way. When a check or a copy fails, stop that job's replay: spawn no agent for it
+   and tell the person. Never put the checkout or the copies anywhere else. A reviewer or approver reads `review.diff`
+   and the job's files, and needs no checkout.
 3. Spawn one agent per job and version. Whatever the step, spawn the step's own agent, such as `workshop-approver` for
    the approver, and never a general-purpose one: the saved file has no frontmatter, so only the agent you spawn limits
    the tools, to the ones that step's own agent file lists. So a replayed intake, spec-writer, reviewer or approver has
