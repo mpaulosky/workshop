@@ -365,6 +365,26 @@ public sealed partial class AgentFilesTests
 			.And.NotContain("mkdir");
 	}
 
+	// Builders left the copies they made to prove a change behind, about 2 GB in the temporary folder. The paragraph is
+	// compared whole, so no exception can be added to it, and it follows the one that makes "that scratch folder".
+	[Fact]
+	public void Instructions_BuildersProofCopies_GoInTheScratchFolderAndAreRemovedBeforeDone()
+	{
+		// Arrange
+		const string proofCopies =
+			"Make each proof copy, a copy of the tree or of files that you make to prove a `Fails if:` change or a claim, "
+			+ "inside that scratch folder, and remove every proof copy before `STATUS: DONE`.";
+		string text = File.ReadAllText(AgentPath("workshop-builder")).ReplaceLineEndings("\n");
+
+		// Act
+		string[] worktree = Blocks(Section(text, "## The worktree"));
+
+		// Assert
+		worktree.Should().ContainSingle(part => part == proofCopies);
+		worktree[Array.IndexOf(worktree, proofCopies) - 1].Should().StartWith(
+			"Put every scratch file you write outside the worktree");
+	}
+
 	// Step 4 has every builder run the line-width check, which is gate.cs; every other form of it judges or pushes a job,
 	// which only the lead does.
 	[Fact]
