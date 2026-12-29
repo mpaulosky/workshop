@@ -1148,6 +1148,9 @@ public sealed class RepositoryConfigTests
 		}
 	}
 
+	// Another process has the lock on the records before the hook starts, and never lets go while it runs.
+	private const string LockHeldElsewhere = "a lock another process never lets go";
+
 	// The second lead's process id has a stale record, and that lead records itself right before the first one's cleanup
 	// removes the stale record.
 	private const string SecondRecordsMeanwhile = "a stale record its lead replaces before it's removed";
@@ -1265,7 +1268,8 @@ public sealed class RepositoryConfigTests
 	[InlineData("no Claude up to the top of the tree")]
 	[InlineData("a plain file in the place of .cache", null, false)]
 	[InlineData("a folder that can't be opened for the lock")]
-	[InlineData("a lock the system refuses")]
+	[InlineData("a lock the system refuses", "The lead isn't recorded: OSError: [Errno 37] No locks available\n")]
+	[InlineData(LockHeldElsewhere, "The lead isn't recorded: another process holds the lock on the records.\n")]
 	[InlineData("a blank HOME", NoHome)]
 	[InlineData("a relative HOME", NoHome)]
 	[InlineData("stat: missing", NoStartTime)]
@@ -1329,6 +1333,9 @@ public sealed class RepositoryConfigTests
 			case "a relative HOME":
 				hook.HomeVariable = "home";
 				break;
+			case LockHeldElsewhere:
+				await hook.HoldTheLockAsync();
+				break;
 			default:
 				hook.BreakProcessTree(200, row);
 				break;
@@ -1341,6 +1348,7 @@ public sealed class RepositoryConfigTests
 
 		// Assert
 		ShouldHaveFailedWithAReason(result);
+		hook.HoldsTheLock.Should().Be(row == LockHeldElsewhere, "the other process lets go only after the hook has exited");
 		hook.AllowListing();
 		if (reason is not null)
 		{
@@ -1619,7 +1627,22 @@ public sealed class RepositoryConfigTests
 			sys.exit(hook.main())
 			""";
 
+		// Holds the lock on a folder until it's ended, and says when it has it.
+		private const string LockHolder = """
+			import fcntl
+			import os
+			import sys
+			import time
+
+			fcntl.flock(os.open(sys.argv[1], os.O_RDONLY | os.O_DIRECTORY), fcntl.LOCK_EX)
+			print("held", flush=True)
+			while True:
+			    time.sleep(60)
+			""";
+
 		private static readonly TimeSpan Limit = TimeSpan.FromSeconds(30);
+
+		private Process? _lockHolder;
 
 		public TeamMessageHook()
 		{
@@ -1756,6 +1779,18 @@ public sealed class RepositoryConfigTests
 
 		public void EndTheWait() => WriteText(InterferenceMark + "-over", "");
 
+		public bool HoldsTheLock => _lockHolder is { HasExited: false };
+
+		// Has a process of its own hold the lock on the records' parent folder, until the test's folder is disposed of.
+		public async Task HoldTheLockAsync()
+		{
+			_lockHolder = Process.Start(new ProcessStartInfo(
+				"python3", ["-I", "-c", LockHolder, Path.GetDirectoryName(Records)!]) { RedirectStandardOutput = true })!;
+			string? said = await _lockHolder.StandardOutput.ReadLineAsync(TestContext.Current.CancellationToken)
+				.AsTask().WaitAsync(Limit, TestContext.Current.CancellationToken);
+			said.Should().Be("held", "the other process has the lock before the hook starts");
+		}
+
 		// .NET can neither make nor remove a name that isn't UTF-8, so bash does both.
 		public void MakeNameThatIsNotUtf8() => Assert.SkipUnless(
 			RunBash("printf x >\"$1/\"$'7000\\xff'"), "This file system refuses a name that isn't UTF-8.");
@@ -1868,6 +1903,13 @@ public sealed class RepositoryConfigTests
 
 		public void Dispose()
 		{
+			if (_lockHolder is not null)
+			{
+				_lockHolder.Kill();
+				_lockHolder.WaitForExit();
+				_lockHolder.Dispose();
+			}
+
 			AllowListing();
 			TakeNameThatIsNotUtf8();
 			Directory.Delete(Scratch, recursive: true);
