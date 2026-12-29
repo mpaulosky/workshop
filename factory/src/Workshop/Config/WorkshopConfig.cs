@@ -54,9 +54,9 @@ namespace Workshop.Config;
 /// </param>
 /// <param name="ReadInFull">
 ///   The files <c>/workshop</c> has the spec-writer, the spec reviewer, the builder and the code, security, UI and UX
-///   reviewers read in full before they work, as paths from the repository's root; optional. A blank entry is refused, and
-///   so is one that is rooted, has a <c>..</c> part, or holds a line break, a hidden character, <c>&lt;</c> or
-///   <c>&gt;</c>.
+///   reviewers read in full before they work, as paths from the repository's root; optional. A blank entry is
+///   refused, and so is one that is rooted, has a <c>..</c> part, or holds a line break, a hidden character,
+///   <c>&lt;</c> or <c>&gt;</c>.
 /// </param>
 public sealed record WorkshopConfig(
 	int Concurrency,
