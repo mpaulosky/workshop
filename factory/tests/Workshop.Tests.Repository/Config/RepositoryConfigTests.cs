@@ -1178,8 +1178,8 @@ public sealed class RepositoryConfigTests
 		TeamMessageHook.TextOf(Path.Combine(inTheWay, "inside")).Should().Be("mine\n");
 	}
 
-	// The stand-in lead is a link named claude to bash, which runs --record and the settings' own command as its
-	// children, on the machine's own processes.
+	// The stand-in lead is a link named claude to bash, which runs --record and the settings' own command, each through a
+	// shell, on the machine's own processes.
 	[Theory]
 	[InlineData("job-1", false)]
 	[InlineData("job-1234", false)]
@@ -1189,7 +1189,7 @@ public sealed class RepositoryConfigTests
 		// Arrange
 		Assert.SkipUnless(File.Exists("/proc/self/stat"), "The hook reads the processes from /proc.");
 		using TeamMessageHook hook = new();
-		string record = TeamMessageHook.RecordCommand(hook.Checkout);
+		string record = hook.RecordCommand(hook.Checkout);
 		string message = hook.MessageCommand(to);
 
 		// Act
@@ -1226,7 +1226,7 @@ public sealed class RepositoryConfigTests
 
 		// Act
 		HookResult result = await hook.RunAsLeadAsync(
-			messagePath, TeamMessageHook.RecordCommand(recordPath), hook.MessageCommand("job-6"));
+			messagePath, hook.RecordCommand(recordPath), hook.MessageCommand("job-6"));
 
 		// Assert
 		string pid = TeamMessageHook.EntriesOf(hook.Records).Should().ContainSingle().Subject;
@@ -1400,9 +1400,14 @@ public sealed class RepositoryConfigTests
 
 		public static void WriteText(string file, string text) => File.WriteAllText(file, text);
 
-		// The command the workshop skill gives the lead, for the checkout at a path.
-		public static string RecordCommand(string checkout) =>
-			$"python3 -I '{HookIn(checkout)}' --record </dev/null";
+		// The command the workshop skill gives the lead, for the checkout at a path, run by a shell of its own as the Bash
+		// tool runs it: that shell stands between the lead and the hook, since the `exit` keeps it from becoming the hook.
+		public string RecordCommand(string checkout)
+		{
+			string script = Path.Combine(Scratch, "record-command.sh");
+			File.WriteAllText(script, $"python3 -I '{HookIn(checkout)}' --record\nexit $?\n");
+			return $"/bin/sh '{script}' </dev/null";
+		}
 
 		// The settings' own command for the hook, run by a shell of its own as Claude Code runs it.
 		public string MessageCommand(string to)

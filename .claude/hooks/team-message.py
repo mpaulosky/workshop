@@ -28,8 +28,8 @@ or gives another start time doesn't count, and the refusal says that the sender 
 
 Any other walk is undecided: one that can't read a process's command line or parent, that reads an empty command line,
 or that reaches the top of the tree, or a process it has already read, before it finds a Claude. Its message to a
-`job-<n>` is refused, with a reason that says the sender couldn't be identified. So team mode doesn't work on a machine without `/proc`, where no
-sender can be identified. A message to `team-lead` never asks the walk or a record.
+`job-<n>` is refused, with a reason that says the sender couldn't be identified. So team mode doesn't work on a machine
+without `/proc`, where no sender can be identified. A message to `team-lead` never asks the walk or a record.
 
 The flags `--agent-name` and `--parent-session-id` stay as a second refusal, so a release that renames them doesn't make
 a teammate the lead. They are undocumented, seen on Claude Code 2.1.355. Claude Code's team config names a
@@ -39,8 +39,8 @@ Any recorded lead may also name an agent `job-<n>` and keep messaging it, so the
 as a boundary.
 
 The tree's root and the process the walk starts at are fixed below, and nothing a caller sets can change them: a test
-loads this file as a module and sets them there. Only `HOME` moves the records. Anything else the hook doesn't expect refuses the message, and the
-settings run it with `|| exit 2`, so a hook that can't start refuses it too.
+loads this file as a module and sets them there. Only `HOME` moves the records. Anything else the hook doesn't expect
+refuses the message, and the settings run it with `|| exit 2`, so a hook that can't start refuses it too.
 """
 
 import json
