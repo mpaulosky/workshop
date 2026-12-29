@@ -7,6 +7,8 @@
 // Project Name :  Workshop
 // =============================================
 
+using System.Text.Json.Serialization.Metadata;
+
 using Workshop.Gates;
 
 namespace Workshop.Jobs;
@@ -66,7 +68,52 @@ public sealed class JobFolders(string repositoryRoot)
 	public JobFolder For(int issue)
 	{
 		ArgumentOutOfRangeException.ThrowIfNegativeOrZero(issue);
-		return new JobFolder(issue, Root, WorktreesFolder);
+		return new JobFolder(issue, this);
+	}
+
+	// Whether files may be written in a folder under the repository root, or JobFile.Unwritable naming the first folder
+	// below the root, itself included, that is a link: agents can write factory/jobs, and the files would land where the
+	// link leads. The root and the folders above it are the person's own, so a link there is followed.
+	internal Outcome<bool> CheckFolder(string folder)
+	{
+		string current = RepositoryRoot;
+		foreach (string part in Path.GetRelativePath(RepositoryRoot, folder).Split(Path.DirectorySeparatorChar))
+		{
+			current = Path.Combine(current, part);
+			if (JobJson.IsLink(current))
+			{
+				return Outcome<bool>.Fail(
+					JobJson.Unwritable,
+					$"{WorktreeGit.Shown(current)} is a link, so nothing is written there: put a folder in its place, "
+					+ "then run the command again.");
+			}
+		}
+
+		return Outcome<bool>.Ok(true);
+	}
+
+	// The same check as the refusal to return, or null when files may be written there.
+	internal Outcome<T>? Refusal<T>(string folder)
+	{
+		return CheckFolder(folder) is { ErrorCode: string code, Message: string linked }
+			? Outcome<T>.Fail(code, linked)
+			: null;
+	}
+
+	// The same check for a change that has no outcome to give: a folder that is a link is thrown.
+	internal void RequireFolder(string folder)
+	{
+		if (CheckFolder(folder) is { ErrorCode: not null, Message: string linked })
+		{
+			throw new IOException(linked);
+		}
+	}
+
+	// Every JSON file JobFolder and this class save is written here, so none is written through a linked folder.
+	internal void Write<T>(string path, T value, JsonTypeInfo<T> type)
+	{
+		RequireFolder(Path.GetDirectoryName(path)!); // A path under the jobs folder always has a folder.
+		JobJson.Write(path, value, type);
 	}
 
 	/// <summary>
@@ -118,8 +165,9 @@ public sealed class JobFolders(string repositoryRoot)
 	///   Records <c>main</c>'s test count, replacing the file whole.
 	/// </summary>
 	/// <param name="baseline">The count at <c>main</c>'s head.</param>
+	/// <exception cref="IOException">A folder on the way to the file is a link, which the message names.</exception>
 	public void WriteBaseline(TestBaseline baseline)
 	{
-		JobJson.Write(BaselinePath, baseline, WorkshopJson.Default.TestBaseline);
+		Write(BaselinePath, baseline, WorkshopJson.Default.TestBaseline);
 	}
 }

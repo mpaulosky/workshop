@@ -7,6 +7,8 @@
 // Project Name :  Workshop
 // =============================================
 
+using Workshop.Jobs;
+
 namespace Workshop.Ci;
 
 /// <summary>
@@ -26,19 +28,18 @@ public static class FlakyTests
 	///   Reads the run's flaky tests.
 	/// </summary>
 	/// <param name="resultsFolder">The run's <c>TestResults</c> folder.</param>
-	/// <returns>Each flaky test, or none when the run had none.</returns>
+	/// <returns>
+	///   Each flaky test, or none when the run had none, or when the list is a link or isn't a plain file: a named pipe
+	///   in its place is never waited on.
+	/// </returns>
 	public static IReadOnlyList<FlakyTest> Read(string resultsFolder)
 	{
 		string file = Path.Combine(resultsFolder, "flaky.tsv");
-		if (!File.Exists(file))
-		{
-			return [];
-		}
-
-		return File.ReadAllLines(file)
-			.Select(line => line.Split('\t', 2))
+		string? text = JobJson.IsLink(file) ? null : JobJson.ReadTextIfPlain(file);
+		return (text ?? string.Empty).Split('\n')
+			.Select(line => line.TrimEnd('\r').Split('\t', 2))
 			.Where(fields => fields.Length == 2 && fields[0].Length > 0 && fields[1].Length > 0)
-			.Select(fields => new FlakyTest(fields[0], fields[1].TrimEnd('\r')))
+			.Select(fields => new FlakyTest(fields[0], fields[1]))
 			.ToList();
 	}
 }

@@ -11,7 +11,9 @@ using Workshop.Config;
 using Workshop.Gates;
 using Workshop.Issues;
 using Workshop.Jobs;
+using Workshop.Routing;
 using Workshop.Shots;
+using Workshop.Tests.Unit.Jobs;
 
 namespace Workshop.Tests.Unit.Shots;
 
@@ -345,6 +347,61 @@ public sealed class ShootCliTests : IDisposable
 			new Shot("/admin/users", "dark", "blue", "admin-users-dark-blue.png"),
 			Path.Combine(ShotsFolder, "admin-users-dark-blue.png"),
 			Arg.Any<CancellationToken>());
+	}
+
+	// route.cs writes in the same folder, and refuses the same way.
+	[Theory]
+	[InlineData("route", "factory")]
+	[InlineData("route", "factory/jobs")]
+	[InlineData("route", "factory/jobs/34")]
+	[InlineData("shoot", "factory")]
+	[InlineData("shoot", "factory/jobs")]
+	[InlineData("shoot", "factory/jobs/34")]
+	[InlineData("shoot", "factory/jobs/34/shots")]
+	[InlineData("shoot with no UI change", "factory/jobs/34")]
+	public async Task RunAsync_LinkedJobFolder_ExitsOneAndChangesNothing(string script, string linked)
+	{
+		// Arrange
+		await PageChangedAsync();
+		if (script == "shoot with no UI change")
+		{
+			Diff("M\0src/Domain/Constants/ApplicationConstants.cs\0");
+		}
+
+		Directory.CreateDirectory(ShotsFolder);
+		foreach ((string name, string text) in ((string, string)[])
+			[
+				("intake.json", """{ "kind": "feature", "risk": "medium", "surfaces": ["ui"] }"""),
+				("route.json", "the earlier route"),
+				("shots/old.png", "an old shot"),
+			])
+		{
+			await File.WriteAllTextAsync(Path.Combine(Folder.Path, name), text, TestContext.Current.CancellationToken);
+		}
+
+		string folder = Path.Combine(_root.Path, linked);
+		_ = new LinkedFolder(folder, Path.Combine(_root.Path, "elsewhere"));
+		string[] before = LinkedFolder.Contents(_root.Path);
+		RouteCli route = new(
+			new JobFolders(_root.Path),
+			new ReviewRouting(
+				new CodeReviewModels("haiku", "sonnet", "sonnet"), "opus", "sonnet", "haiku", new SpecRouting("opus", [])),
+			_output, _error);
+
+		// Act
+		int exitCode = script == "route"
+			? await route.RunAsync(["34"], TestContext.Current.CancellationToken)
+			: await _cli.RunAsync(["34"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(1);
+		string[] lines = _error.ToString().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+		lines.Should().ContainSingle().Which.Should().StartWith($"JobFile.Unwritable: {folder} is a link");
+		_output.ToString().Should().BeEmpty();
+		LinkedFolder.Contents(_root.Path).Should().Equal(before);
+		await _app.DidNotReceiveWithAnyArgs().StartAsync(default!, default, TestContext.Current.CancellationToken);
+		await _camera.DidNotReceiveWithAnyArgs()
+			.ShootAsync(default!, default!, default!, TestContext.Current.CancellationToken);
 	}
 
 	private async Task PageChangedAsync()

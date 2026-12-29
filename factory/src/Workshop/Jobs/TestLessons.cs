@@ -7,6 +7,8 @@
 // Project Name :  Workshop
 // =============================================
 
+using Workshop.Gates;
+
 namespace Workshop.Jobs;
 
 /// <summary>
@@ -91,8 +93,8 @@ internal sealed class TestLessons(
 	/// <param name="texts">The lessons, each as <see cref="Clean" /> gave it.</param>
 	/// <param name="cancellationToken">Cancels the wait for the lock.</param>
 	/// <returns>
-	///   The list as it is now, or <c>Lessons.Busy</c>, <c>Lessons.LockDenied</c>, <c>JobFile.Unreadable</c> or
-	///   <c>Lessons.NotWritten</c>, with the list unchanged.
+	///   The list as it is now, or <c>Lessons.Busy</c>, <c>Lessons.LockDenied</c>, <c>JobFile.Unreadable</c>,
+	///   <c>JobFile.Unwritable</c> (a linked folder) or <c>Lessons.NotWritten</c>, with the list unchanged.
 	/// </returns>
 	internal Task<Outcome<IReadOnlyList<TestLesson>>> AddAsync(
 		int issue, IReadOnlyList<string> texts, CancellationToken cancellationToken)
@@ -134,7 +136,8 @@ internal sealed class TestLessons(
 	/// <param name="cancellationToken">Cancels the wait for the lock.</param>
 	/// <returns>
 	///   The lesson's text as the list held it, or <c>Lessons.NotFound</c>, <c>Lessons.Busy</c>,
-	///   <c>Lessons.LockDenied</c>, <c>JobFile.Unreadable</c> or <c>Lessons.NotWritten</c>, with the list unchanged.
+	///   <c>Lessons.LockDenied</c>, <c>JobFile.Unreadable</c>, <c>JobFile.Unwritable</c> (a linked folder) or
+	///   <c>Lessons.NotWritten</c>, with the list unchanged.
 	/// </returns>
 	internal Task<Outcome<string>> RemoveAsync(string text, CancellationToken cancellationToken)
 	{
@@ -165,11 +168,24 @@ internal sealed class TestLessons(
 	private async Task<Outcome<T>> UnderLockAsync<T>(
 		Func<IReadOnlyList<TestLesson>, Outcome<T>> change, CancellationToken cancellationToken)
 	{
+		// Asked before the folder or the lock is made, and never waited for: a linked folder frees nothing.
+		if (folders.Refusal<T>(folders.Root) is Outcome<T> linked)
+		{
+			return linked;
+		}
+
 		string path = folders.TestLessonsLockPath;
 		FileStream? held;
 		try
 		{
 			held = await TakeLockAsync(path, cancellationToken).ConfigureAwait(false);
+		}
+		catch (UnauthorizedAccessException) when (JobJson.IsLink(path))
+		{
+			return Outcome<T>.Fail(
+				"Lessons.LockDenied",
+				$"The list of test lessons wasn't changed, since {WorktreeGit.Shown(path)} is a link: remove it, "
+				+ "then run it again.");
 		}
 		catch (UnauthorizedAccessException)
 		{
@@ -195,8 +211,8 @@ internal sealed class TestLessons(
 		}
 	}
 
-	// Null when the lock never frees. One that can't be opened for lack of permission never frees by waiting, so its
-	// UnauthorizedAccessException, which is no IOException, leaves at once.
+	// Null when the lock never frees. One that is a link, or that can't be opened for lack of permission, never frees by
+	// waiting, so its UnauthorizedAccessException, which is no IOException, leaves at once.
 	private async Task<FileStream?> TakeLockAsync(string path, CancellationToken cancellationToken)
 	{
 		for (int waits = 0; ; waits++)
@@ -204,7 +220,7 @@ internal sealed class TestLessons(
 			try
 			{
 				Directory.CreateDirectory(folders.Root); // A removal may come before any job.
-				return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+				return JobJson.OpenLock(path);
 			}
 			catch (IOException) when (waits < LockWaits)
 			{

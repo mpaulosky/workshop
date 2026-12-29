@@ -12,6 +12,7 @@ using System.Text.Json;
 using Workshop.Costs;
 using Workshop.Issues;
 using Workshop.Jobs;
+using Workshop.Tests.Unit.Jobs;
 
 namespace Workshop.Tests.Unit.Costs;
 
@@ -164,6 +165,30 @@ public sealed class JobCostsTests : IAsyncDisposable
 
 		// Assert
 		written.ErrorCode.Should().Be("Cost.Unreadable");
+	}
+
+	[Theory]
+	[InlineData("factory")]
+	[InlineData("factory/jobs")]
+	[InlineData("factory/jobs/42")]
+	public async Task WriteAsync_LinkedJobFolder_FailsWithUnwritableAndWritesNothing(string linked)
+	{
+		// Arrange
+		await File.WriteAllTextAsync(
+			Run("a1", "#42 builder round 1"), s_fourDollars, TestContext.Current.CancellationToken);
+		Directory.CreateDirectory(Path.GetDirectoryName(CostPath)!); // cost.json is in the job's folder.
+		await File.WriteAllTextAsync(CostPath, "the earlier cost", TestContext.Current.CancellationToken);
+		string folder = Path.Combine(_root.Path, linked);
+		_ = new LinkedFolder(folder, Path.Combine(_root.Path, "elsewhere"));
+		string[] before = LinkedFolder.Contents(_root.Path);
+
+		// Act
+		Outcome<JobCost> written = await _costs.WriteAsync(42, TestContext.Current.CancellationToken);
+
+		// Assert
+		written.ErrorCode.Should().Be("JobFile.Unwritable");
+		written.Message.Should().Contain($"{folder} is a link");
+		LinkedFolder.Contents(_root.Path).Should().Equal(before);
 	}
 
 	[Fact]
