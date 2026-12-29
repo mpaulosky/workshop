@@ -608,6 +608,124 @@ public sealed class WorkshopConfigTests : IDisposable
 		outcome.Value!.UiPathRules.Should().BeEmpty();
 	}
 
+	// The files go into an agent's prompt as they're written here, so the load changes, drops and reorders none.
+	[Theory]
+	[InlineData(null)]
+	[InlineData("null")]
+	[InlineData("[]")]
+	[InlineData("[\"docs/a.md\"]", "docs/a.md")]
+	[InlineData("[\"docs/b.md\", \"a.md\"]", "docs/b.md", "a.md")]
+	[InlineData("[\" b.md \", \"a.md\", \"a.md\"]", " b.md ", "a.md", "a.md")]
+	[InlineData(
+		"""["docs/a..b.md", "..docs/c.md", "docs\\d.md", "docs/é.md"]""",
+		"docs/a..b.md", "..docs/c.md", @"docs\d.md", "docs/é.md")]
+	[InlineData(
+		"""["docs/~a.md", "ab:c.md", "1:a.md", "é:a.md", "docs/C:a.md", " ..docs/e.md "]""",
+		"docs/~a.md", "ab:c.md", "1:a.md", "é:a.md", "docs/C:a.md", " ..docs/e.md ")]
+	public void Load_ReadInFullSetOrLeftOut_GivesItsFiles(string? files, params string[] expected)
+	{
+		// Arrange
+		string path = Write(files is null ? ValidJson : WithReadInFull(files));
+
+		// Act
+		Outcome<WorkshopConfig> outcome = WorkshopConfig.Load(path);
+
+		// Assert
+		outcome.ErrorCode.Should().BeNull();
+		outcome.Value!.ReadInFullFiles.Should().Equal(expected);
+	}
+
+	// An entry goes into an agent's prompt, so none may lead out of the repository or out of the <files> block. Each bad
+	// path breaks one rule only, and its hidden characters stay JSON escapes, so this file holds none.
+	[Theory]
+	[InlineData("[\"\"]")]
+	[InlineData("[\" \"]")]
+	[InlineData("[null]")]
+	[InlineData("[\"a.md\", \" \"]")]
+	[InlineData("\"a.md\"")]
+	[InlineData("true")]
+	[InlineData("[1]")]
+	[InlineData("""["/etc/a.md"]""")]
+	[InlineData("""["\\a.md"]""")]
+	[InlineData("""["C:\\a.md"]""")]
+	[InlineData("""["C:/a.md"]""")]
+	[InlineData("""["c:a.md"]""")]
+	[InlineData("""["~/a.md"]""")]
+	[InlineData("""["~a/b.md"]""")]
+	[InlineData("""["~"]""")]
+	[InlineData("""[" /etc/a.md"]""")]
+	[InlineData("""[" \\a.md"]""")]
+	[InlineData("""[" C:\\a.md"]""")]
+	[InlineData("""[" ~/a.md"]""")]
+	[InlineData("""[" ../a.md"]""")]
+	[InlineData("""["docs/.. "]""")]
+	[InlineData("""["\u00A0/etc/a.md"]""")]
+	[InlineData("""["../a.md"]""")]
+	[InlineData("""["docs/../../a.md"]""")]
+	[InlineData("""["docs/.."]""")]
+	[InlineData("""["docs\\..\\a.md"]""")]
+	[InlineData("""["a.md\nb.md"]""")]
+	[InlineData("""["\na.md"]""")]
+	[InlineData("""["a.md\n"]""")]
+	[InlineData("""["a\u2028b.md"]""")]
+	[InlineData("""["a\u200Bb.md"]""")]
+	[InlineData("""["a\uDB40\uDC41b.md"]""")]
+	[InlineData("""["a<b.md"]""")]
+	[InlineData("""["a>b.md"]""")]
+	[InlineData("""["a.md", "/etc/b.md"]""")]
+	[InlineData("""["a.md", "../b.md"]""")]
+	[InlineData("""["a.md", "b\nc.md"]""")]
+	[InlineData("""["a.md", "b<c.md"]""")]
+	[InlineData("""["a.md", "b>c.md"]""")]
+	[InlineData("""["a.md", "\\b.md"]""")]
+	[InlineData("""["a.md", "C:b.md"]""")]
+	[InlineData("""["a.md", "~/b.md"]""")]
+	[InlineData("""["/etc/a.md", "b.md"]""")]
+	[InlineData("""["../a.md", "b.md"]""")]
+	[InlineData("""["a\nb.md", "c.md"]""")]
+	[InlineData("""["a<b.md", "c.md"]""")]
+	[InlineData("""["a>b.md", "c.md"]""")]
+	[InlineData("""["\\a.md", "b.md"]""")]
+	[InlineData("""["C:a.md", "b.md"]""")]
+	[InlineData("""["~/a.md", "b.md"]""")]
+	public void Load_ReadInFullNotAListOfPaths_FailsNamingIt(string files)
+	{
+		// Arrange
+		string path = Write(WithReadInFull(files));
+
+		// Act
+		Outcome<WorkshopConfig> outcome = WorkshopConfig.Load(path);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Config.Invalid");
+		outcome.Message.Should().Contain("readInFull");
+		outcome.Value.Should().BeNull();
+	}
+
+	// The entry goes nowhere: one that breaks a line would break the message too.
+	[Theory]
+	[InlineData("""["~/a.md"]""")]
+	[InlineData("""["a.md\nb.md"]""")]
+	public void Load_ReadInFullEntryItRefuses_SaysWhatAnEntryMayNotBe(string files)
+	{
+		// Arrange
+		string path = Write(WithReadInFull(files));
+
+		// Act
+		Outcome<WorkshopConfig> outcome = WorkshopConfig.Load(path);
+
+		// Assert
+		outcome.Message.Should().Be(
+			$"{path} is invalid: readInFull needs paths inside the repository: none may start with ~, a slash, a "
+			+ "backslash or a drive letter, have a .. part, or hold a line break, a hidden character, < or >.");
+	}
+
+	private static string WithReadInFull(string files)
+	{
+		return ValidJson.Replace(
+			"\"browser\":", $"\"readInFull\": {files},\n\t\"browser\":", StringComparison.Ordinal);
+	}
+
 	[Fact]
 	public void Load_NoFile_FailsWithConfigMissing()
 	{

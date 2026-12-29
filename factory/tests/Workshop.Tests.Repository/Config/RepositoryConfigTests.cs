@@ -111,6 +111,28 @@ public sealed class RepositoryConfigTests
 		outcome.Value!.PersonReviewsProtected.Should().BeFalse();
 	}
 
+	// These account for most of where the specs here fell short. An agent is handed each path as it's written, so a file
+	// that moves without this list would leave every one of them a path with nothing there.
+	[Fact]
+	public void Load_TheRepositorysConfig_ListsTheFilesItsAgentsReadInFull()
+	{
+		// Arrange
+		string root = RepositoryRoot.Find();
+
+		// Act
+		Outcome<WorkshopConfig> outcome = WorkshopConfig.Load(Path.Combine(root, "factory", "config.json"));
+
+		// Assert
+		outcome.ErrorCode.Should().BeNull();
+		outcome.Value!.ReadInFullFiles.Should().Equal(
+			".claude/skills/workshop/SKILL.md",
+			"factory/src/Workshop/Gates/Gate.cs",
+			"factory/src/Workshop/Jobs/Pipeline.cs",
+			"factory/src/Workshop/Gates/GitBranchChanges.cs",
+			"factory/src/Workshop/Gates/GitProtectedPatch.cs");
+		outcome.Value.ReadInFullFiles.Should().OnlyContain(file => File.Exists(Path.Combine(root, file)));
+	}
+
 	// The issues here come from people who can write, so a job adds the files its work needs without asking.
 	[Fact]
 	public void Load_TheRepositorysConfig_LetsJobsAddFiles()

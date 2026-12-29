@@ -1756,7 +1756,7 @@ public sealed partial class Gate(
 	}
 
 	// Whether the bytes, as they are or with LF endings, are the blob with this id.
-	private static bool Matches(byte[] content, string id)
+	internal static bool Matches(byte[] content, string id)
 	{
 		return string.Equals(BlobId(content, id.Length), id, StringComparison.OrdinalIgnoreCase)
 			|| string.Equals(BlobId(WithLfEndings(content), id.Length), id, StringComparison.OrdinalIgnoreCase);

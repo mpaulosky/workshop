@@ -98,8 +98,9 @@ public sealed record SyncResult(IReadOnlyList<EndedJob> Ended, string? ErrorCode
 ///   <see cref="Task.Delay(TimeSpan, CancellationToken)" /> when none is given.
 /// </param>
 /// <param name="origin">
-///   Reads GitHub's <c>main</c>, the commit a go-ahead's protected changes are read against; with none, a go-ahead on
-///   a held job can't be given, and one already given on protected changes lapses.
+///   Reads GitHub's <c>main</c>, the commit a go-ahead's protected changes are read against and whose config the files
+///   agents read in full come from; with none, a go-ahead on a held job can't be given, one already given on protected
+///   changes lapses, and no file is listed.
 /// </param>
 public sealed class Pipeline(
 	JobFolders folders,
@@ -320,6 +321,30 @@ public sealed class Pipeline(
 	{
 		ArgumentNullException.ThrowIfNull(text);
 		return Lessons().RemoveAsync(text, cancellationToken);
+	}
+
+	/// <summary>
+	///   Lists the files the repository has some agents read in full before they work: the <c>readInFull</c> of the main
+	///   checkout's <c>factory/config.json</c>, as written and in its order. Commands a job runs can write that file, so
+	///   the list is given only while the file is the one GitHub's <c>main</c> holds, and never from this Pipeline's own
+	///   settings.
+	/// </summary>
+	/// <param name="cancellationToken">Cancels the calls to GitHub.</param>
+	/// <returns>
+	///   The files, none when the setting is left out; or the origin check's failure (<c>Gate.OriginUnverified</c>
+	///   without a check), <c>Files.ConfigNotGitHubs</c>, <c>Config.Invalid</c>, or <c>Files.LeadsOutside</c> naming the
+	///   first entry that a link leads out of the repository or whose place can't be told.
+	/// </returns>
+	public Task<Outcome<IReadOnlyList<string>>> ListFilesToReadAsync(CancellationToken cancellationToken)
+	{
+		return ListFilesToReadAsync(null, cancellationToken);
+	}
+
+	// afterComparison runs once the config's bytes were found to be GitHub's, and before the list is taken from them.
+	internal Task<Outcome<IReadOnlyList<string>>> ListFilesToReadAsync(
+		Action? afterComparison, CancellationToken cancellationToken)
+	{
+		return new FilesToRead(folders.RepositoryRoot, origin).ListAsync(afterComparison, cancellationToken);
 	}
 
 	/// <summary>

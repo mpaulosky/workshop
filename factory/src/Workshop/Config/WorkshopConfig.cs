@@ -52,6 +52,13 @@ namespace Workshop.Config;
 ///   <see langword="false" />, the reviewers and the approver judge them instead. A value that isn't <c>true</c> or
 ///   <c>false</c> is refused.
 /// </param>
+/// <param name="ReadInFull">
+///   The files <c>/workshop</c> has the spec-writer, the spec reviewer, the builder and the code, security, UI and UX
+///   reviewers read in full before they work, as paths from the repository's root; optional. <c>job.cs files</c> hands
+///   them over. A blank entry is refused, and so is one that starts with <c>~</c>, a slash, a backslash or a drive
+///   letter or has a <c>..</c> part, whatever spaces stand at its ends, and one that holds a line break, a hidden
+///   character, <c>&lt;</c> or <c>&gt;</c>.
+/// </param>
 public sealed record WorkshopConfig(
 	int Concurrency,
 	int MaxBuildRounds,
@@ -67,7 +74,8 @@ public sealed record WorkshopConfig(
 	string? Repository = null,
 	QueueSettings? Queue = null,
 	StallSettings? Stall = null,
-	bool PersonReviewsProtected = true)
+	bool PersonReviewsProtected = true,
+	IReadOnlyList<string>? ReadInFull = null)
 {
 	/// <summary>
 	///   The queue's settings: <see cref="Queue" />, or <see cref="QueueSettings.Default" /> when it's left out.
@@ -87,6 +95,11 @@ public sealed record WorkshopConfig(
 
 	/// <summary>The paths a person sees: <see cref="UiPaths" />, or none when it's left out.</summary>
 	public IReadOnlyList<string> UiPathRules => UiPaths ?? [];
+
+	/// <summary>
+	///   The files some agents read in full before they work: <see cref="ReadInFull" />, or none when it's left out.
+	/// </summary>
+	public IReadOnlyList<string> ReadInFullFiles => ReadInFull ?? [];
 
 	private const string IssueMustNameProblem = "gate.issueMustName needs a list of non-empty globs";
 
@@ -129,11 +142,18 @@ public sealed record WorkshopConfig(
 			return Outcome<WorkshopConfig>.Fail("Config.Missing", $"There's no Workshop config at {path}.");
 		}
 
+		return Read(File.ReadAllBytes(path), path);
+	}
+
+	// The same for a file's bytes already read, so what was judged is what is loaded: path only names it in a refusal.
+	internal static Outcome<WorkshopConfig> Read(byte[] content, string path)
+	{
 		WorkshopConfig? config;
 		bool nullByIssue;
 		try
 		{
-			string json = File.ReadAllText(path);
+			using StreamReader reader = new(new MemoryStream(content));
+			string json = reader.ReadToEnd();
 			config = JsonSerializer.Deserialize(json, WorkshopJson.Default.WorkshopConfig);
 			nullByIssue = HasNullIssueMustName(json);
 		}
@@ -244,6 +264,17 @@ public sealed record WorkshopConfig(
 			return "uiPaths needs a list of non-empty globs";
 		}
 
+		if (config.ReadInFull is { } readInFull && readInFull.Any(string.IsNullOrWhiteSpace))
+		{
+			return "readInFull needs a list of non-empty paths";
+		}
+
+		if (config.ReadInFull is { } listed && !listed.All(IsSafeInPrompt))
+		{
+			return "readInFull needs paths inside the repository: none may start with ~, a slash, a backslash or a drive "
+				+ "letter, have a .. part, or hold a line break, a hidden character, < or >";
+		}
+
 		ReviewRouting? routing = config.Routing;
 		string?[] models = routing?.Code is null
 			? []
@@ -272,6 +303,21 @@ public sealed record WorkshopConfig(
 		return FindSpecProblem(routing.Spec) ?? FindBrowserProblem(config.Browser)
 			?? (config.Dashboard is { Port: < 1024 or > 65535 } ? "dashboard needs port (1024 to 65535)" : null)
 			?? config.Ci?.FindProblem();
+	}
+
+	// An entry goes into an agent's prompt, on a line of its own between <files> and </files>. This judges its text
+	// alone, on every system the same: it neither names a place outside the repository nor breaks out of that block. The
+	// spaces at its ends can't hide what it starts with or a .. part. It never looks at the disk: whether a link leads an
+	// entry out of the repository is judged where the list is handed over, by job.cs files.
+	private static bool IsSafeInPrompt(string file)
+	{
+		string path = file.Trim();
+		return path[0] is not ('~' or '/' or '\\')
+			&& !(path.Length > 1 && char.IsAsciiLetter(path[0]) && path[1] == ':')
+			&& !path.Replace('\\', '/').Split('/').Contains("..")
+			&& !HiddenText.IsIn(file)
+			&& !file.Contains('<', StringComparison.Ordinal)
+			&& !file.Contains('>', StringComparison.Ordinal);
 	}
 
 	// An empty list would switch the rules off, and a folder without its slash would also match src.old/ or tests-data/.

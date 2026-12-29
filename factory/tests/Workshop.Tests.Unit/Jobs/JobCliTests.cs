@@ -7,6 +7,7 @@
 // Project Name :  Workshop.Tests.Unit
 // =============================================
 
+using System.Text;
 using System.Text.Json.Nodes;
 
 using Workshop.Config;
@@ -14,6 +15,7 @@ using Workshop.Costs;
 using Workshop.Gates;
 using Workshop.Issues;
 using Workshop.Jobs;
+using Workshop.Tests.Unit.Gates;
 
 namespace Workshop.Tests.Unit.Jobs;
 
@@ -1633,6 +1635,62 @@ public sealed class JobCliTests : IDisposable
 			{ "lessons": [
 			  { "text": "Cover the empty list", "jobs": [43], "lastAdded": "2026-12-06T12:00:00+00:00" } ] }
 			"""));
+	}
+
+	// The skill puts every line on stdout in an agent's prompt as a path, so nothing else may be printed there.
+	[Theory]
+	[InlineData("a list", 0, " b.md \na.md\n", "")]
+	[InlineData("no list", 0, "", "")]
+	[InlineData("a config that isn't GitHub's", 1, "", "Files.ConfigNotGitHubs: ")]
+	[InlineData("first line\nsecond line", 1, "", "Gate.OriginUnverified: first line second line")]
+	[InlineData("a\r\u001bb\u2028c\U000E0041d", 1, "", "Gate.OriginUnverified: a  b c d")]
+	[InlineData("files x", 2, "", "usage: job new <issue> <title> [--manual]")]
+	public async Task RunAsync_Files_PrintsTheListNothingOrTheRefusal(
+		string what, int exitCode, string printed, string refusal)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(printed);
+		ArgumentNullException.ThrowIfNull(refusal);
+		byte[] config = Encoding.UTF8.GetBytes(GitHubsConfig.With(what == "no list" ? null : """[" b.md ", "a.md"]"""));
+		await GitHubsConfig.WriteAsync(
+			_folder.Path, what == "a config that isn't GitHub's" ? [.. config, (byte)' '] : config);
+		FixedOrigin origin = refusal.StartsWith("Gate.OriginUnverified", StringComparison.Ordinal)
+			? new FixedOrigin(Outcome<OriginMain>.Fail("Gate.OriginUnverified", what))
+			: GitHubsConfig.Origin(config);
+		JobCli cli = new(
+			new Pipeline(_jobs, s_config, _issues, _pulls, new FixedTime(FixedTime.Noon), origin: origin), _output, _error);
+
+		// Act
+		int exited = await cli.RunAsync(
+			what == "files x" ? ["files", "x"] : ["files"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exited.Should().Be(exitCode);
+		_output.ToString().Should().Be(printed.ReplaceLineEndings(Environment.NewLine));
+		string error = _error.ToString();
+		error.Should().StartWith(refusal);
+		switch (exitCode)
+		{
+			case 0:
+				error.Should().BeEmpty();
+				break;
+			case 1:
+				error.TrimEnd('\r', '\n').Should().NotContainAny("\n", "\r");
+				break;
+			default:
+				error.Split('\n').Select(line => line.Trim()).Should().Contain("job files");
+				break;
+		}
+
+		if (origin.Answer.Value is null)
+		{
+			error.Should().Be(refusal + Environment.NewLine);
+		}
+
+		// GitHub's main is asked for once, about the main checkout and with the caller's own token.
+		(string, CancellationToken)[] asked =
+			exitCode == 2 ? [] : [(_folder.Path, TestContext.Current.CancellationToken)];
+		origin.Calls.Should().Equal(asked);
 	}
 
 	[Theory]
