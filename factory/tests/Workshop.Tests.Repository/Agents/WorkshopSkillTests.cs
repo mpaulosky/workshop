@@ -12077,6 +12077,52 @@ public sealed class WorkshopSkillTests
 		return SkillText.Between(ReadSkill(), "## Give an agent the test lessons", "## Ask the person");
 	}
 
+	// Each step that spawns one of the seven agents says it there, once, and names every agent that step spawns.
+	[Theory]
+	[InlineData("the spec-writer", "1. Spawn `workshop-spec-writer`", "2. Take the last block")]
+	[InlineData("the spec reviewer", "Spawn `workshop-reviewer-spec` on the model", "- `pass`: go on to step 5")]
+	[InlineData("the builder", "1. Spawn `workshop-builder`", "2. `STATUS: BLOCKED: spec: <the case>`")]
+	[InlineData("every listed reviewer", "5. Delete each listed reviewer's", "6. Save each answer")]
+	public void Body_StepThatSpawnsAnAgent_GivesItTheFilesToRead(string whom, string start, string end)
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string step = SkillText.Between(skill, start, end);
+
+		// Assert
+		step.Should().Contain(
+			$"Give {whom} the files to read, as [Give an agent the files to read](#give-an-agent-the-files-to-read) says.");
+		Regex.Matches(step, "the files to read, as ").Should().ContainSingle("the step says it once");
+	}
+
+	// The section is compared whole, so no spawn, agent or rule is dropped from it and no exception is added to it.
+	[Fact]
+	public void Body_FilesToRead_GoToTheSevenAgentsAtEverySpawnAndToNoneWithoutAList()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), ".claude", "skills", "workshop", "SKILL.md");
+		string skill = File.ReadAllText(path).ReplaceLineEndings("\n");
+
+		// Act
+		string[] section = AgentFilesTests.Blocks(AgentFilesTests.Section(skill, "## Give an agent the files to read"));
+
+		// Assert
+		section.Should().Equal(
+			"## Give an agent the files to read",
+			"`readInFull` in the main checkout's `factory/config.json` lists the files this repository has some agents "
+			+ "read in full. Seven agents get the list: the spec-writer, the spec reviewer, the builder and the code, "
+			+ "security, UI and UX reviewers. Give it to no other agent.",
+			"Right before each spawn of one of the seven, a rewrite, a second spawn after a refusal, a later Round, a "
+			+ "restart and a teammate builder included, read the list there afresh. Put every entry in the agent's prompt, "
+			+ "as it's written and in the list's order, one to a line between `<files>` and `</files>`.",
+			"When the setting is left out or its list is empty, leave the `<files>` block out, and tell the agent of no "
+			+ "file to read.");
+		Regex.Matches(ReadSkill(), "the files to read, as ").Should().HaveCount(4, "no other step hands the list over");
+		AgentFilesTests.ShouldNameNoListedFile(skill);
+	}
+
 	private const string WaitedMain = "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567";
 
 	// Variables a person's shell may export under the wait's own names, and a CDPATH, before the wait starts.

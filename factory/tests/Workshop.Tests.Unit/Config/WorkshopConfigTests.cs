@@ -608,6 +608,55 @@ public sealed class WorkshopConfigTests : IDisposable
 		outcome.Value!.UiPathRules.Should().BeEmpty();
 	}
 
+	// The files go into an agent's prompt as they're written here, so the load changes, drops and reorders none.
+	[Theory]
+	[InlineData(null)]
+	[InlineData("null")]
+	[InlineData("[]")]
+	[InlineData("[\"docs/a.md\"]", "docs/a.md")]
+	[InlineData("[\"docs/b.md\", \"a.md\"]", "docs/b.md", "a.md")]
+	[InlineData("[\" b.md \", \"a.md\", \"a.md\"]", " b.md ", "a.md", "a.md")]
+	public void Load_ReadInFullSetOrLeftOut_GivesItsFiles(string? files, params string[] expected)
+	{
+		// Arrange
+		string path = Write(files is null ? ValidJson : WithReadInFull(files));
+
+		// Act
+		Outcome<WorkshopConfig> outcome = WorkshopConfig.Load(path);
+
+		// Assert
+		outcome.ErrorCode.Should().BeNull();
+		outcome.Value!.ReadInFullFiles.Should().Equal(expected);
+	}
+
+	[Theory]
+	[InlineData("[\"\"]")]
+	[InlineData("[\" \"]")]
+	[InlineData("[null]")]
+	[InlineData("[\"a.md\", \" \"]")]
+	[InlineData("\"a.md\"")]
+	[InlineData("true")]
+	[InlineData("[1]")]
+	public void Load_ReadInFullNotAListOfPaths_FailsNamingIt(string files)
+	{
+		// Arrange
+		string path = Write(WithReadInFull(files));
+
+		// Act
+		Outcome<WorkshopConfig> outcome = WorkshopConfig.Load(path);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Config.Invalid");
+		outcome.Message.Should().Contain("readInFull");
+		outcome.Value.Should().BeNull();
+	}
+
+	private static string WithReadInFull(string files)
+	{
+		return ValidJson.Replace(
+			"\"browser\":", $"\"readInFull\": {files},\n\t\"browser\":", StringComparison.Ordinal);
+	}
+
 	[Fact]
 	public void Load_NoFile_FailsWithConfigMissing()
 	{
