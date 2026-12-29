@@ -282,14 +282,22 @@ teammate, so a `PreToolUse` hook (`.claude/hooks/team-message.py`) lets it reach
 refuses any other recipient, such as an agent's id. Only the lead may reach a `job-<n>`: a call whose hook input names
 an agent (`agent_type` or `agent_id`) may reach only `team-lead`. A teammate in its own tmux pane may fire the hook
 with an input that names no agent, so for a message to a `job-<n>` the hook also walks up from itself to the Claude
-process that launched it, reading each process's command line and parent from `/proc`, and refuses the message when
-that process carries `--agent-name` or `--parent-session-id`, as a teammate's does and the lead's doesn't. A walk
-that finds neither a teammate's Claude nor the lead's, because it can't read a process or reaches the top of the tree,
-is refused as well, with a reason that says the sender couldn't be identified: a pane teammate whose input names no
-agent would otherwise pass for the lead. So team mode doesn't work on a machine without `/proc`. One thing is left of
-the gap: the two flags are undocumented, seen on Claude Code 2.1.355, so a release that renames them brings the gap
-back. The hook refuses whatever else it can't judge, and the settings run it with `|| exit 2`, so one that can't start
-refuses too.
+process that launched it, reading each process's command line and parent from `/proc`. The lead is recognised by its own
+record: for a message to a `job-<n>` whose input names no agent, the nearest Claude above the hook must match a record
+by its process id, its start time from `/proc` and the machine's current boot id from `/proc/sys/kernel/random/boot_id`.
+The lead writes that record at the start of each run, by running the hook with `--record` outside the sandbox. It's a
+file of the lead's own in `~/.cache/workshop-team-leads/<repository>/`, where sandboxed commands can't write. A record
+is one line, `<process id> <start time> <boot id>`, so one from before a restart doesn't count, and the next recording
+removes it. Recording also removes the files of processes that are gone. One lead records at a time, under a lock on the
+`workshop-team-leads` folder, so none removes a record another has just written. The wait for the lock is bounded, at
+about 10 seconds, and a lead that can't take it by then isn't recorded. A boot id that can't be read refuses the message
+and the recording. The flags `--agent-name` and `--parent-session-id` stay as a second refusal, so a release that
+renames them doesn't make a teammate the lead. They are undocumented, seen on Claude Code 2.1.355. The records guard
+against mistakes and aren't a hard boundary, since a Claude allowed to run a command outside the sandbox could record
+itself. A walk that finds no Claude, because it can't read a process or reaches the top of the tree, is refused as well,
+with a reason that says the sender couldn't be identified. So team mode doesn't work on a machine without `/proc`. The
+hook refuses whatever else it can't judge, and the settings run it with `|| exit 2`, so one that can't start refuses
+too.
 It replaced a deny rule on `SendMessage` (#194), which left team mode no way to talk. `apply.sh` adds each deny rule
 the Workshop's settings have to a repository's, after its own, and removes only the ones it lists as retired
 (`SendMessage`), even one a repository added itself: a repository that wants the blanket deny back puts it in its
