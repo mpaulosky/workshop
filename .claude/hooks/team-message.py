@@ -25,9 +25,11 @@ its only argument, outside the sandbox: that records the nearest Claude above th
 prints `RECORDED <pid>` and exits 0, or exits 1 with a reason. Each lead has a file of its own, named by its process id,
 in `~/.cache/workshop-team-leads/<repository>/`, where sandboxed commands can't write. A record is one line,
 `<process id> <start time> <boot id>`, so one from before a restart doesn't count, and the next recording removes it.
-Recording also removes the files of processes that are gone. A record that's missing, can't be read, or gives another
-start time or boot id, or no boot id, doesn't count, and the refusal says that the sender isn't a recorded lead. A boot
-id that can't be read refuses the message the same way, and the recording too, which then removes nothing.
+Recording also removes the files of processes that are gone. One lead records at a time, under a lock on the
+`workshop-team-leads` folder, so none removes a record another has just written, and one that can't take the lock isn't
+recorded. A record that's missing, can't be read, or gives another start time or boot id, or no boot id, doesn't count,
+and the refusal says that the sender isn't a recorded lead. A boot id that can't be read refuses the message the same
+way, and the recording too, which then removes nothing.
 
 Any other walk is undecided: one that can't read a process's command line or parent, that reads an empty command line,
 or that reaches the top of the tree, or a process it has already read, before it finds a Claude. Its message to a
@@ -186,7 +188,10 @@ def is_gone(folder, pid, boot):
 
 
 def remove_gone_records(folder, boot):
-    """Removes what it can: another lead may be removing the same files, and one that stays does no harm."""
+    """Removes what it can: a file may vanish meanwhile, and one that stays does no harm.
+
+    It judges a record and removes it by name, so the caller holds the lock: no other lead puts a new record there.
+    """
     try:
         names = os.listdir(folder)
     except OSError:
@@ -211,6 +216,29 @@ def write_record(folder, pid, start, boot):
         raise
 
 
+def make_folder(folder):
+    try:
+        os.mkdir(folder, 0o700)
+    except FileExistsError:
+        pass
+
+
+def lock_records(folder):
+    """Waits until no other lead is recording and keeps the rest out until the descriptor it returns is closed.
+
+    The lock is on the folder itself, so it adds no file, and the system lets go of it when the process ends.
+    """
+    import fcntl  # only here, since a message must be judged on a system without it too
+
+    descriptor = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+    except BaseException:
+        os.close(descriptor)
+        raise
+    return descriptor
+
+
 def record_lead():
     """Records the Claude that launched the hook as a lead. Returns its process id and None, or None and the reason."""
     launcher, pid = launching_claude()
@@ -227,13 +255,16 @@ def record_lead():
     folders = record_folders()
     if folders is None:
         return None, "HOME is blank or isn't a full path."
-    for folder in folders:
-        try:
-            os.mkdir(folder, 0o700)
-        except FileExistsError:
-            pass
-    write_record(folders[-1], pid, start, boot)
-    remove_gone_records(folders[-1], boot)
+    *parents, records = folders
+    for folder in parents:
+        make_folder(folder)
+    lock = lock_records(parents[-1])
+    try:
+        make_folder(records)
+        write_record(records, pid, start, boot)
+        remove_gone_records(records, boot)
+    finally:
+        os.close(lock)
     return pid, None
 
 

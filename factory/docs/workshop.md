@@ -280,8 +280,9 @@ by its process id, its start time from `/proc` and the machine's current boot id
 The lead writes that record at the start of each run, by running the hook with `--record` outside the sandbox. It's a
 file of the lead's own in `~/.cache/workshop-team-leads/<repository>/`, where sandboxed commands can't write. A record
 is one line, `<process id> <start time> <boot id>`, so one from before a restart doesn't count, and the next recording
-removes it. Recording also removes the files of processes that are gone. A boot id that can't be read refuses the
-message and the recording. The flags `--agent-name` and `--parent-session-id` stay as a second refusal, so a release
+removes it. Recording also removes the files of processes that are gone. One lead records at a time, under a lock on the
+`workshop-team-leads` folder, so none removes a record another has just written. A boot id that can't be read refuses
+the message and the recording. The flags `--agent-name` and `--parent-session-id` stay as a second refusal, so a release
 that renames them doesn't make a teammate the lead. They are undocumented, seen on Claude Code 2.1.355. The records
 guard against mistakes and aren't a hard boundary, since a Claude allowed to run a command outside the sandbox could
 record itself. A walk that finds no Claude, because it can't read a process or reaches the top of the tree, is refused
