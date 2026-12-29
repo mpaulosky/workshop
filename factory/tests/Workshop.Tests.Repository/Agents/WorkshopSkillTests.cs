@@ -5752,6 +5752,28 @@ public sealed class WorkshopSkillTests
 		skill.Should().NotContain("workshop-job");
 	}
 
+	// The message hook lets a message reach a job's teammate only from a recorded lead, so the record comes first, and a
+	// run whose record failed would only start teammates it can't reach.
+	[Fact]
+	public void Body_RunTeam_LeadRecordsItselfBeforeItStartsATeammate()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string lead = SkillText.Between(skill, "### The lead", "### A job's teammate");
+		string first = string.Join(
+			' ',
+			SkillText.Between(lead, "1. ", "2. ").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+
+		// Assert
+		first.Should().EndWith(
+			"Then record yourself as a lead, at the start of each run and before you start a teammate: run `python3 -I "
+			+ ".claude/hooks/team-message.py --record` from the repository's root, as a command of its own, outside the "
+			+ "sandbox. Only exit code 0 with `RECORDED <pid>` means it's recorded: on anything else, start no teammate, "
+			+ "and stop and tell the person, since the hook would refuse every message to a `job-<n>`.");
+	}
+
 	// A teammate reads untrusted text, so it decides nothing: the lead runs every script, makes every move and starts
 	// every other agent, and the builder's answer is checked against its commits by the Gate. The builder has a shell,
 	// so what keeps it off the job is the rule that it never runs `job.cs` or `gate.cs` but `gate.cs -- --long-lines`.
