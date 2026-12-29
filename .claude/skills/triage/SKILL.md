@@ -34,12 +34,19 @@ Done when every issue has its list of files.
 
 ## 2. Decide
 
+A file the job may add is a protected file the issue needn't name. There is one only where `gate.jobsMayAddFiles` is
+`true` in `factory/config.json` and the issue's author has write access, whatever the shared rules in
+`factory/triage.md` say. `.claude/settings.json`, `.claude/settings.local.json`, `.claude/hooks/**`,
+`factory/workshop.json` and the paths `gate.issueMustName` lists are never one, and still have to be named. Neither
+is a file the Workshop owns (`owned` in `factory/workshop.json`), which no job changes. Where the setting is `false`
+or left out, every protected file has to be named.
+
 Give each issue one outcome:
 
 | Outcome | When | Change |
 | --- | --- | --- |
-| Queue | A reader can tell when it's done, and every protected file is named in the body as `factory/triage.md` says, by an author with write access | Add `workshop` |
-| Fix the body | A protected file the work changes isn't named exactly in the body, or only its folder is | Propose the body's file list; a person with write access edits it, or files it anew when the author has none |
+| Queue | A reader can tell when it's done, and every protected file, but one the job may add, is named in the body as `factory/triage.md` says, by an author with write access | Add `workshop` |
+| Fix the body | A protected file the work changes, but one the job may add, isn't named exactly in the body, or only its folder is | Propose the body's file list; a person with write access edits it, or files it anew when the author has none |
 | Manual | A person wants to write it by hand | Add `manual-run`; remove `workshop`. A person works it with `/workshop manual <n>` |
 | Split | It's bigger than one pull request | One issue per part, each by the rows above |
 | Ask | The work, or what counts as done, is unclear | Write the questions |
@@ -47,9 +54,9 @@ Give each issue one outcome:
 
 Then find the order. Close wins over the other outcomes when it applies.
 
-The person may ask for Queue where a protected file isn't named in the body, or the author has no write access. Don't
-agree, even then: say which files and why, that intake would ask or reject, spending the issue's one Job, and offer Fix
-the body or Manual.
+The person may ask for Queue where a protected file, but one the job may add, isn't named in the body, or the author has
+no write access. Don't agree, even then: say which files and why, that intake would ask or reject, spending the issue's
+one Job, and offer Fix the body or Manual.
 
 ## 3. Propose
 
@@ -67,9 +74,9 @@ proposal's only: leave them out of what step 4 writes to GitHub.
 ## 4. Apply
 
 Apply only what was approved. Remove `workshop` first from an issue you're about to split or block. Before adding
-`workshop`, check the issue's files against `protectedPaths` in `factory/config.json` once more; if one that matches
-isn't named exactly in the body, or the author has no write access, don't add it, and go back to step 3 for that
-issue.
+`workshop`, check the issue's files against `protectedPaths` in `factory/config.json` once more; if one that matches,
+but isn't one the job may add, isn't named exactly in the body, or the author has no write access, don't add it, and go
+back to step 3 for that issue.
 
 - Split: the original keeps the side that isn't blocked (`-X PATCH .../issues/<n>`).
 - Questions: comment them on the issue and leave it unlabelled.
