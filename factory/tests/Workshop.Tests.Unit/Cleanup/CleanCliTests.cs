@@ -1964,7 +1964,8 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 		WorktreeGitTests.RecordingGit git = new(_git)
 		{
 			Answer = args => IsLocalDelete(args) && args[^1] == First
-				? new CommandResult(1, string.Empty, "error: could not lock config file .git/config: File exists\n")
+				? new CommandResult(
+					1, string.Empty, "  error: could not lock config file .git/config: File exists\n\n")
 				: null,
 		};
 
