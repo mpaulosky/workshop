@@ -1784,8 +1784,9 @@ public sealed class RepositoryConfigTests
 		// Has a process of its own hold the lock on the records' parent folder, until the test's folder is disposed of.
 		public async Task HoldTheLockAsync()
 		{
-			_lockHolder = Process.Start(new ProcessStartInfo(
-				"python3", ["-I", "-c", LockHolder, Path.GetDirectoryName(Records)!]) { RedirectStandardOutput = true })!;
+			ProcessStartInfo start = new("python3", ["-I", "-c", LockHolder, Path.GetDirectoryName(Records)!]);
+			start.RedirectStandardOutput = true;
+			_lockHolder = Process.Start(start)!;
 			string? said = await _lockHolder.StandardOutput.ReadLineAsync(TestContext.Current.CancellationToken)
 				.AsTask().WaitAsync(Limit, TestContext.Current.CancellationToken);
 			said.Should().Be("held", "the other process has the lock before the hook starts");
