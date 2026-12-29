@@ -11,6 +11,7 @@ using System.Text;
 
 using Workshop.Gates;
 using Workshop.Setup;
+using Workshop.Tests.Unit.Jobs;
 
 namespace Workshop.Tests.Unit.Setup;
 
@@ -456,6 +457,45 @@ public sealed class DoctorTests : IDisposable
 		// Assert
 		finding.Status.Should().Be(DoctorStatus.Missing);
 		finding.Fix.Should().Contain("gate.cs -- --baseline").And.Contain("origin/main");
+	}
+
+	[Theory]
+	[InlineData("pipe")]
+	[InlineData("pipe of mode 0444")]
+	[InlineData("link to a pipe")]
+	public async Task ExamineAsync_NamedPipeAtTheBaseline_IsMissingWithoutWaiting(string what)
+	{
+		// Arrange
+		await PlantedFiles.PipeAtAsync(Path.Combine(Root, "factory/jobs/main-tests.json"), what, Root);
+
+		// Act
+		IReadOnlyList<DoctorFinding> findings =
+			await PlantedFiles.WithinPipeWaitAsync(() => Examine().GetAwaiter().GetResult());
+
+		// Assert
+		DoctorFinding finding = Finding(findings, "test baseline");
+		finding.Status.Should().Be(DoctorStatus.Missing);
+		finding.Detail.Should().Be("there's no test count for main, so the Gate can't see a branch drop tests");
+	}
+
+	[Fact]
+	public async Task ExamineAsync_BaselineItsUserMayNotWrite_IsInPlace()
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no Unix file modes.");
+		if (!OperatingSystem.IsWindows())
+		{
+			File.SetUnixFileMode(
+				Path.Combine(Root, "factory/jobs/main-tests.json"),
+				UnixFileMode.UserRead | UnixFileMode.GroupRead | UnixFileMode.OtherRead);
+		}
+
+		// Act
+		DoctorFinding finding = Finding(await Examine(), "test baseline");
+
+		// Assert
+		finding.Status.Should().Be(DoctorStatus.Ok);
+		finding.Detail.Should().Be("12 tests on main");
 	}
 
 	[Fact]

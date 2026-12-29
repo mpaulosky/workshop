@@ -58,6 +58,45 @@ public sealed class JobJsonTests : IDisposable
 		read.Value!.Head.Should().Be("abc123");
 	}
 
+	// The look can't open the file, since its user may not write it, so the read opens the name again.
+	[Theory]
+	[InlineData("a pipe", false)]
+	[InlineData("a pipe of mode 0444", false)]
+	[InlineData("a link to a pipe", false)]
+	[InlineData("a pipe", true)]
+	public async Task ReadPlainText_ReadOnlyFileSwappedForAPipeAfterTheLook_IsRefusedWithoutWaitingForEver(
+		string with, bool hasWriter)
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no named pipes in a folder.");
+		Assert.SkipWhen(Environment.IsPrivilegedProcess, "Root writes to any file, so the look opens it.");
+		await File.WriteAllTextAsync(FilePath, "the judged text", TestContext.Current.CancellationToken);
+		SetMode(UnixFileMode.UserRead);
+		Action swap = await PlantedFiles.SwapAsync(FilePath, with, string.Empty, _root.Path);
+		FileStream? writer = null;
+
+		// Act
+		Func<Task<string>> read = () => PlantedFiles.WithinPipeWaitAsync(() => JobJson.ReadPlainText(
+			FilePath,
+			() =>
+			{
+				swap();
+				writer = hasWriter ? OpenBothEnds() : null;
+			}));
+
+		// Assert
+		try
+		{
+			await read.Should().ThrowAsync<InvalidDataException>();
+		}
+		finally
+		{
+			// An open or a read that still waits on the pipe ends once its other end was opened and is closed.
+			SetMode(UnixFileMode.UserRead | UnixFileMode.UserWrite);
+			await (writer ?? OpenBothEnds()).DisposeAsync();
+		}
+	}
+
 	[Fact]
 	public void OpenLock_LinkPlantedBeforeTheLockIsMade_ThrowsAndMakesNoTarget()
 	{
@@ -73,5 +112,19 @@ public sealed class JobJsonTests : IDisposable
 		open.Should().Throw<IOException>();
 		Path.Exists(target).Should().BeFalse();
 		new FileInfo(path).LinkTarget.Should().Be(target);
+	}
+
+	// Opening a pipe for reading and writing never waits.
+	private FileStream OpenBothEnds()
+	{
+		return new FileStream(FilePath, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite);
+	}
+
+	private void SetMode(UnixFileMode mode)
+	{
+		if (!OperatingSystem.IsWindows())
+		{
+			File.SetUnixFileMode(FilePath, mode);
+		}
 	}
 }

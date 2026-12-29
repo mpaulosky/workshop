@@ -303,6 +303,36 @@ public sealed class TestLessonsTests : IDisposable
 		link.ShouldBeLeftWithItsTarget();
 	}
 
+	[Theory]
+	[InlineData("factory", true)]
+	[InlineData("factory/jobs", true)]
+	[InlineData("factory/jobs", false)]
+	public async Task RemoveLessonAsync_LinkedJobsFolder_IsRefusedAtOnceAndMakesNoLock(string linked, bool targetExists)
+	{
+		// Arrange
+		await WriteListAsync(SavedList);
+		string folder = Path.Combine(_folder.Path, linked);
+		string target = Path.Combine(_folder.Path, "elsewhere");
+		if (!targetExists)
+		{
+			Directory.Delete(folder, recursive: true);
+		}
+
+		_ = new LinkedFolder(folder, target, targetExists);
+		string[] before = LinkedFolder.Contents(_folder.Path);
+
+		// Act
+		Outcome<string> removed = await PipelineAt(FixedTime.Noon)
+			.RemoveLessonAsync("Name the state in the test", TestContext.Current.CancellationToken);
+
+		// Assert
+		removed.ErrorCode.Should().Be("JobFile.Unwritable");
+		removed.Message.Should().Contain($"{folder} is a link");
+		_waits.Should().BeEmpty();
+		LinkedFolder.Contents(_folder.Path).Should().Equal(before);
+		Path.Exists(target).Should().Be(targetExists);
+	}
+
 	[Fact]
 	public async Task SaveAnswerAsync_ReviewWithTwoLessons_AddsBothAndKeepsTheRest()
 	{

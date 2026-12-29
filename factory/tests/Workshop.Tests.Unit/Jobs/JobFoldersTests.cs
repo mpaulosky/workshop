@@ -10,6 +10,7 @@
 using System.Globalization;
 using System.Text;
 
+using Workshop.Config;
 using Workshop.Costs;
 using Workshop.Gates;
 using Workshop.Issues;
@@ -26,6 +27,12 @@ public sealed class JobFoldersTests : IDisposable
 
 	private static readonly JobQuestion s_new =
 		new("Drop the job?", [new QuestionOption("Drop it", "drop it")], 0, null);
+
+	private static readonly WorkshopConfig s_config = new(
+		1, 3, new WorkshopLabels("workshop", "workshop:in-progress", "workshop:needs-info", "workshop:needs-human"), [], [],
+		new ReviewRouting(
+			new CodeReviewModels("haiku", "sonnet", "sonnet"), "opus", "sonnet", "haiku", new SpecRouting("opus", [])),
+		new BrowserSettings(5100, 10, ["blue"]));
 
 	private readonly TempDirectory _root = new();
 
@@ -63,6 +70,71 @@ public sealed class JobFoldersTests : IDisposable
 	/// A plain question.json its user may read, in the ways it differs from the one a job saves.
 	public static TheoryData<string> PlainFiles =>
 		["file of mode 0444", "link to a file", "link to a file of mode 0444"];
+
+	/// Each of the Gate's three inputs, the file it's in, what is a link, and whether the link leads to anything.
+	public static TheoryData<string, string, string, bool> LinkedGateInputs
+	{
+		get
+		{
+			TheoryData<string, string, string, bool> rows = [];
+			foreach ((string read, string file, string[] folders) in GateInputs)
+			{
+				rows.Add(read, file, file, true);
+				rows.Add(read, file, file, false);
+				foreach (string folder in folders)
+				{
+					rows.Add(read, file, folder, true);
+				}
+			}
+
+			return rows;
+		}
+	}
+
+	private static readonly (string Read, string File, string[] Folders)[] GateInputs =
+	[
+		("ReadGateLog", "factory/jobs/42/gate.log", ["factory", "factory/jobs", "factory/jobs/42"]),
+		(
+			"ReadChecksSummary", ".worktrees/42/TestResults/summary.md",
+			[".worktrees", ".worktrees/42", ".worktrees/42/TestResults"]),
+		(
+			"ReadFlakyTests", ".worktrees/42/TestResults/flaky.tsv",
+			[".worktrees", ".worktrees/42", ".worktrees/42/TestResults"]),
+	];
+
+	/// Each write and move of a job's files but ClearShots, a folder above what it changes that is a link, and whether
+	/// the link leads to anything.
+	public static TheoryData<string, string, bool> LinkedWrites
+	{
+		get
+		{
+			TheoryData<string, string, bool> rows = [];
+			foreach (string write in (string[])
+				[
+					"WriteJob", "WriteAnswer", "WriteResearchQuestions", "WriteQuestion", "WriteQuestion again",
+					"DeleteQuestion", "WriteRoute", "WriteCost", "ArchiveRound", "ShotPath", "WriteShots", "WriteBaseline",
+				])
+			{
+				rows.Add(write, "factory", true);
+				rows.Add(write, "factory/jobs", true);
+				if (write != "WriteBaseline")
+				{
+					rows.Add(write, "factory/jobs/42", true);
+				}
+			}
+
+			rows.Add("ArchiveRound", "factory/jobs/42/rounds", true);
+			rows.Add("ArchiveRound", "factory/jobs/42/rounds/1", true);
+			rows.Add("ShotPath", "factory/jobs/42/shots", true);
+			rows.Add("WriteShots", "factory/jobs/42/shots", true);
+			rows.Add("WriteJob", "factory/jobs/42", false);
+			rows.Add("WriteAnswer", "factory/jobs/42", false);
+			rows.Add("ArchiveRound", "factory/jobs/42/rounds", false);
+			rows.Add("ShotPath", "factory/jobs/42/shots", false);
+			rows.Add("WriteBaseline", "factory/jobs", false);
+			return rows;
+		}
+	}
 
 	private string QuestionPath => Path.Combine(JobsFolder, "42", "question.json");
 
@@ -1213,8 +1285,8 @@ public sealed class JobFoldersTests : IDisposable
 	{
 		// Arrange
 		ArgumentNullException.ThrowIfNull(what);
+		WriteFile("spec.md", "# Spec"); // First, so the folder's own order isn't the names' order.
 		WriteFile("intake.json", """{ "kind": "fix" }""");
-		WriteFile("spec.md", "# Spec");
 		await PutInPlaceAsync(QuestionPath, what);
 
 		// Act
@@ -1276,6 +1348,9 @@ public sealed class JobFoldersTests : IDisposable
 	[InlineData("cost.json", "pipe")]
 	[InlineData("shots/shots.json", "pipe")]
 	[InlineData("../main-tests.json", "pipe")]
+	[InlineData("research-questions.json", "pipe")]
+	[InlineData("review-code.json", "pipe")]
+	[InlineData("../test-lessons.json", "pipe")]
 	[InlineData("intake.json", "pipe of mode 0444")]
 	[InlineData("intake.json", "link to a pipe")]
 	[InlineData("intake.json", "link to a pipe of mode 0444")]
@@ -1335,6 +1410,10 @@ public sealed class JobFoldersTests : IDisposable
 	[InlineData("ReadBuildNotes", "build.md", "# Build", "link to a file of mode 0444", "# Build")]
 	[InlineData("ReadTextFiles", "spec.md", "# Spec", "file of mode 0444", "spec.md: # Spec")]
 	[InlineData("ReadTextFiles", "spec.md", "# Spec", "file with a byte order mark", "spec.md: # Spec")]
+	[InlineData("ReadChecksSummary", Results + "summary.md", "## Checks\n", "file of mode 0444", "## Checks\n")]
+	[InlineData(
+		"ReadFlakyTests", Results + "flaky.tsv", "UI.Tests.Unit\tUI.Tests.Unit.PageTests.Loads\n", "file of mode 0444",
+		"UI.Tests.Unit: UI.Tests.Unit.PageTests.Loads")]
 	public void ReadTextOrHash_PlainFileReadOnlyOrWithAMark_ReadsIt(
 		string read, string name, string text, string what, string expected)
 	{
@@ -1454,6 +1533,273 @@ public sealed class JobFoldersTests : IDisposable
 		Contents(folder).Should().Equal(before);
 	}
 
+	[Theory]
+	[MemberData(nameof(LinkedGateInputs))]
+	public void ReadGateInputs_LinkOrLinkedFolder_ReadsAsNone(string read, string file, string linked, bool targetExists)
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "Making a link needs a privilege on Windows.");
+		string path = Path.Combine(_root.Path, file);
+		string elsewhere = Path.Combine(_root.Path, "elsewhere");
+		Directory.CreateDirectory(Path.GetDirectoryName(path)!); // The file is always in a folder of these.
+		File.WriteAllText(
+			path,
+			"UI.Tests.Unit\tUI.Tests.Unit.PageTests.Loads\nDomain.Tests.Unit\tDomain.Tests.Unit.ClockTests.Ticks\n");
+		if (linked != file)
+		{
+			_ = new LinkedFolder(Path.Combine(_root.Path, linked), elsewhere);
+		}
+		else
+		{
+			File.Move(path, elsewhere);
+			File.CreateSymbolicLink(path, targetExists ? elsewhere : MissingFile);
+		}
+
+		// Act
+		string? given = ReadBy(read);
+
+		// Assert
+		given.Should().Be(read == "ReadFlakyTests" ? string.Empty : null);
+	}
+
+	[Theory]
+	[InlineData("ReadChecksSummary", "summary.md", "pipe")]
+	[InlineData("ReadChecksSummary", "summary.md", "pipe of mode 0444")]
+	[InlineData("ReadChecksSummary", "summary.md", "link to a pipe")]
+	[InlineData("ReadFlakyTests", "flaky.tsv", "pipe")]
+	[InlineData("ReadFlakyTests", "flaky.tsv", "pipe of mode 0444")]
+	[InlineData("ReadFlakyTests", "flaky.tsv", "link to a pipe")]
+	public async Task ReadTestResults_NotAPlainFileInTheFilesPlace_ReadsAsNoneWithoutWaiting(
+		string read, string name, string what)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(what);
+		await PutInPlaceAsync(Path.GetFullPath(Path.Combine(JobsFolder, "42", Results + name)), what);
+
+		// Act
+		string? given = await PlantedFiles.WithinPipeWaitAsync(() => ReadBy(read));
+
+		// Assert
+		given.Should().Be(read == "ReadFlakyTests" ? string.Empty : null);
+	}
+
+	[Theory]
+	[InlineData("factory", true)]
+	[InlineData("factory/jobs", true)]
+	[InlineData("factory/jobs/42", true)]
+	[InlineData("factory/jobs/42", false)]
+	public void ReadTextFiles_LinkedFolder_GivesNothing(string linked, bool targetExists)
+	{
+		// Arrange
+		if (targetExists)
+		{
+			WriteFile("spec.md", "# Spec");
+			WriteFile("approval.json", """{ "decision": "approve" }""");
+		}
+
+		_ = new LinkedFolder(Path.Combine(_root.Path, linked), Path.Combine(_root.Path, "elsewhere"), targetExists);
+
+		// Act
+		IReadOnlyList<JobFile> files = Folders.For(42).ReadTextFiles();
+
+		// Assert
+		files.Should().BeEmpty();
+	}
+
+	[Theory]
+	[MemberData(nameof(LinkedWrites))]
+	public void Write_LinkedFolderAboveTheFile_IsRefusedAndChangesNothingInItsTarget(
+		string write, string linked, bool targetExists)
+	{
+		// Arrange
+		EarlierFiles();
+		string folder = Path.Combine(_root.Path, linked);
+		string target = Path.Combine(_root.Path, "elsewhere");
+		if (!targetExists)
+		{
+			Directory.Delete(folder, recursive: true);
+		}
+
+		_ = new LinkedFolder(folder, target, targetExists);
+		string[] before = LinkedFolder.Contents(_root.Path);
+
+		// Act
+		(string? code, string? message) = RefusalOf(write);
+
+		// Assert
+		code.Should().Be(
+			write is "WriteQuestion" or "WriteQuestion again" or "DeleteQuestion" ? "JobFile.Unwritable" : "IOException");
+		message.Should().Contain($"{folder} is a link");
+		LinkedFolder.Contents(_root.Path).Should().Equal(before);
+		Path.Exists(target).Should().Be(targetExists);
+	}
+
+	// The last row's shots folder is real, and holds a link to the one outside.
+	[Theory]
+	[InlineData("factory")]
+	[InlineData("factory/jobs")]
+	[InlineData("factory/jobs/42")]
+	[InlineData("factory/jobs/42/shots")]
+	[InlineData("factory/jobs/42/shots/inner")]
+	public void ClearShots_LinkedFolder_DeletesNothingInItsTarget(string linked)
+	{
+		// Arrange
+		bool inside = linked == "factory/jobs/42/shots/inner";
+		WriteFile(inside ? "shots/inner/old.png" : "shots/old.png", "an old shot");
+		WriteFile(inside ? "shots/inner/deep/older.png" : "shots/deep/older.png", "an older shot");
+		string folder = Path.Combine(_root.Path, linked);
+		string target = Path.Combine(_root.Path, "elsewhere");
+		LinkedFolder link = new(folder, target);
+		string[] before = LinkedFolder.Contents(target);
+
+		// Act
+		Action clear = Folders.For(42).ClearShots;
+
+		// Assert
+		if (inside)
+		{
+			clear.Should().NotThrow();
+			Path.Exists(Path.Combine(JobsFolder, "42", "shots")).Should().BeFalse();
+		}
+		else
+		{
+			clear.Should().Throw<IOException>().Which.Message.Should().Contain($"{folder} is a link");
+			link.ShouldBeLeftWithItsTarget();
+		}
+
+		LinkedFolder.Contents(target).Should().Equal(before);
+		before.Should().Contain(entry => entry.EndsWith("old.png: an old shot", StringComparison.Ordinal))
+			.And.Contain(entry => entry.EndsWith("older.png: an older shot", StringComparison.Ordinal));
+	}
+
+	[Theory]
+	[InlineData("dangling link", 1, 2)]
+	[InlineData("dangling link", 3, 4)]
+	[InlineData("plain file", 1, 2)]
+	[InlineData("link to a folder", 1, 2)]
+	public void WriteGate_SomethingAtTheNextRunsNumber_KeepsTheRunInTheOneAfter(string what, int taken, int kept)
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "Making a link needs a privilege on Windows.");
+		string gates = Path.Combine(JobsFolder, "42", "gates");
+		Directory.CreateDirectory(gates);
+		foreach (int earlier in Enumerable.Range(1, taken - 1))
+		{
+			Directory.CreateDirectory(Path.Combine(gates, $"{earlier}"));
+		}
+
+		string place = Path.Combine(gates, $"{taken}");
+		string target = Path.Combine(_root.Path, "elsewhere");
+		if (what == "plain file")
+		{
+			File.WriteAllText(place, "theirs");
+		}
+		else
+		{
+			if (what == "link to a folder")
+			{
+				Directory.CreateDirectory(target);
+			}
+
+			Directory.CreateSymbolicLink(place, target);
+		}
+
+		// Act
+		Folders.For(42).WriteGate(
+			new GateReport(42, "abc123", true, FixedTime.Noon, [], []), "the log", "## Checks\n");
+
+		// Assert
+		string copy = Path.Combine(gates, $"{kept}");
+		Directory.EnumerateFileSystemEntries(gates).Should().HaveCount(kept);
+		File.ReadAllText(Path.Combine(copy, "gate.log")).Should().Be("the log");
+		File.ReadAllText(Path.Combine(copy, "gate.md")).Should().Be("## Checks\n");
+		File.ReadAllText(Path.Combine(copy, "gate.json")).Should().Contain("\"head\": \"abc123\"");
+		if (what == "plain file")
+		{
+			File.ReadAllText(place).Should().Be("theirs");
+		}
+		else
+		{
+			new DirectoryInfo(place).LinkTarget.Should().Be(target);
+			Path.Exists(target).Should().Be(what == "link to a folder");
+			(Directory.Exists(target) ? Directory.GetFileSystemEntries(target) : []).Should().BeEmpty();
+		}
+	}
+
+	// A file of each kind the writes replace, move or delete, all from an earlier run.
+	private void EarlierFiles()
+	{
+		WriteFile("job.json", "the earlier job");
+		WriteFile("intake.json", "the earlier intake");
+		WriteFile("research-questions.json", "the earlier questions");
+		WriteFile("question.json", EarlierText);
+		WriteFile("route.json", "the earlier route");
+		WriteFile("cost.json", "the earlier cost");
+		WriteFile("review-code.json", "the earlier review");
+		WriteFile("approval.json", "the earlier approval");
+		WriteFile("shots/shots.json", "the earlier shots");
+		WriteFile("rounds/1/review-code.json", "an older review");
+		WriteFile("../main-tests.json", "the earlier count");
+	}
+
+	// How the write was refused: the code of an Outcome, or IOException when the method threw one.
+	private (string? Code, string? Message) RefusalOf(string write)
+	{
+		JobFolder folder = Folders.For(42);
+		try
+		{
+			switch (write)
+			{
+				case "WriteQuestion":
+					return Of(folder.WriteQuestion(s_new));
+				case "WriteQuestion again":
+					return Of(folder.WriteQuestion(s_earlier));
+				case "DeleteQuestion":
+					return Of(folder.DeleteQuestion());
+				case "WriteJob":
+					folder.WriteJob(Job.Start(42, "Add User search"));
+					break;
+				case "WriteAnswer":
+					folder.WriteAnswer(new AgentAnswerFile("intake.json", """{ "kind": "fix" }"""));
+					break;
+				case "WriteResearchQuestions":
+					folder.WriteResearchQuestions(new ResearchQuestionSet([new ResearchQuestion("A.Package", "1.0", "Why?")]));
+					break;
+				case "WriteRoute":
+					folder.WriteRoute(new JobRoute(42, "opus", []));
+					break;
+				case "WriteCost":
+					folder.WriteCost(new JobCost(42, 1.25m, [], []));
+					break;
+				case "ArchiveRound":
+					folder.ArchiveRound(1);
+					break;
+				case "ShotPath":
+					folder.ShotPath(new Shot("/admin/users", "dark", "blue", "admin-users-dark-blue.png"));
+					break;
+				case "WriteShots":
+					folder.WriteShots(new ShotReport(42, [], []));
+					break;
+				case "WriteBaseline":
+					Folders.WriteBaseline(new TestBaseline("abc123", 10));
+					break;
+				default:
+					throw new ArgumentOutOfRangeException(nameof(write), write, "No such write.");
+			}
+		}
+		catch (IOException exception)
+		{
+			return (nameof(IOException), exception.Message);
+		}
+
+		return (null, null);
+
+		static (string?, string?) Of(Outcome<bool> written) => (written.ErrorCode, written.Message);
+	}
+
+	// From the job's folder to its worktree's TestResults.
+	private const string Results = "../../../.worktrees/42/TestResults/";
+
 	// The text of s_earlier.
 	private const string EarlierText =
 		"""{ "question": "Merge it now?", "options": [ { "label": "Go ahead", "say": "go ahead" } ], "suggested": 0 }""";
@@ -1509,8 +1855,8 @@ public sealed class JobFoldersTests : IDisposable
 	private string PutPlain(string name, string what, string text)
 	{
 		Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no Unix file modes, and a link needs a privilege.");
-		Directory.CreateDirectory(Path.Combine(JobsFolder, "42"));
-		string path = Path.Combine(JobsFolder, "42", name);
+		string path = Path.GetFullPath(Path.Combine(JobsFolder, "42", name));
+		Directory.CreateDirectory(Path.GetDirectoryName(path)!); // Every name is a file below the repository's folder.
 		bool link = what.StartsWith("link ", StringComparison.Ordinal);
 		string file = link ? Path.Combine(_root.Path, "other.json") : path;
 		File.WriteAllText(
@@ -1547,6 +1893,9 @@ public sealed class JobFoldersTests : IDisposable
 			"ReadSpec" => folder.ReadSpec(),
 			"ReadBuildNotes" => folder.ReadBuildNotes(),
 			"ReadTextFiles" => string.Join('\n', folder.ReadTextFiles().Select(file => $"{file.Name}: {file.Text}")),
+			"ReadGateLog" => folder.ReadGateLog(),
+			"ReadChecksSummary" => folder.ReadChecksSummary(),
+			"ReadFlakyTests" => string.Join('\n', folder.ReadFlakyTests()),
 			_ => throw new ArgumentOutOfRangeException(nameof(read), read, "No such read."),
 		};
 	}
@@ -1565,6 +1914,11 @@ public sealed class JobFoldersTests : IDisposable
 			"cost.json" => Of(folder.ReadCost()),
 			"shots/shots.json" => Of(folder.ReadShots()),
 			"../main-tests.json" => Of(Folders.ReadBaseline()),
+			"research-questions.json" => Of(folder.ReadResearchQuestions()),
+			"review-code.json" => Of(folder.ReadReviews().Should().ContainSingle().Subject.Review),
+			"../test-lessons.json" => Of(new Pipeline(
+				Folders, s_config, Substitute.For<IIssueTracker>(), Substitute.For<IPullRequests>(),
+				new FixedTime(FixedTime.Noon)).ListLessons()),
 			_ => throw new ArgumentOutOfRangeException(nameof(name), name, "No such file."),
 		};
 
@@ -1723,6 +2077,18 @@ internal static class PlantedFiles
 		made.ExitCode.Should().Be(0, made.Error);
 	}
 
+	/// Makes a "pipe", a "pipe of mode 0444" or a "link to a pipe" in this folder at the path, in place of any file there.
+	public static async Task PipeAtAsync(string path, string what, string folder)
+	{
+		string pipe = what == "link to a pipe" ? Path.Combine(folder, "pipe") : path;
+		File.Delete(path);
+		await PipeAsync(pipe, what == "pipe of mode 0444" ? "0444" : "0600");
+		if (pipe != path)
+		{
+			File.CreateSymbolicLink(path, pipe);
+		}
+	}
+
 	/// Whether it's a named pipe or a link to one, asked without opening it.
 	public static async Task<bool> IsPipeAsync(string path)
 	{
@@ -1738,18 +2104,27 @@ internal static class PlantedFiles
 		return Task.Run(run, cancellationToken).WaitAsync(s_pipeWait, cancellationToken);
 	}
 
-	/// Gives what renames "a pipe", or "a file" with this text, over the path. The other file is made in the folder
-	/// first.
+	/// Gives what renames "a pipe", "a pipe of mode 0444", "a link to a pipe", or "a file" with this text, over the
+	/// path. The other file is made in the folder first.
 	public static async Task<Action> SwapAsync(string path, string with, string text, string folder)
 	{
 		string other = Path.Combine(folder, "swapped-in");
-		if (with == "a pipe")
+		switch (with)
 		{
-			await PipeAsync(other);
-		}
-		else
-		{
-			await File.WriteAllTextAsync(other, text, TestContext.Current.CancellationToken);
+			case "a pipe":
+				await PipeAsync(other);
+				break;
+			case "a pipe of mode 0444":
+				await PipeAsync(other, "0444");
+				break;
+			case "a link to a pipe":
+				string pipe = Path.Combine(folder, "pipe");
+				await PipeAsync(pipe);
+				File.CreateSymbolicLink(other, pipe);
+				break;
+			default:
+				await File.WriteAllTextAsync(other, text, TestContext.Current.CancellationToken);
+				break;
 		}
 
 		return () => File.Move(other, path, overwrite: true);

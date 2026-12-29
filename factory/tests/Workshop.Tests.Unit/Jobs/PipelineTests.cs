@@ -3187,6 +3187,176 @@ public sealed class PipelineTests : IDisposable
 		(await File.ReadAllBytesAsync(JobPath(42), TestContext.Current.CancellationToken)).Should().Equal(before);
 	}
 
+	[Theory]
+	[InlineData("factory")]
+	[InlineData("factory/jobs")]
+	[InlineData("factory/jobs/42")]
+	public async Task StopAsync_LinkedJobFolder_IsRefusedAtOnceAndMakesNoLock(string linked)
+	{
+		// Arrange
+		Save(new Job(42, "Add User search", JobStage.Build, 1, []));
+		string folder = LinkTheFolder(linked);
+		string[] before = LinkedFolder.Contents(_folder.Path);
+		List<TimeSpan> waits = [];
+
+		// Act
+		Outcome<Job> outcome = await CountingWaits(waits)
+			.StopAsync(42, "hold on", TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("JobFile.Unwritable");
+		outcome.Message.Should().Contain($"{folder} is a link");
+		waits.Should().BeEmpty();
+		LinkedFolder.Contents(_folder.Path).Should().Equal(before);
+	}
+
+	// Only the move from Escalated changes the issue's labels, before the save that's refused.
+	[Theory]
+	[InlineData(JobStage.Review, "rounds")]
+	[InlineData(JobStage.Review, "rounds/1")]
+	[InlineData(JobStage.Escalated, "rounds")]
+	public async Task MoveAsync_LinkedRoundsFolder_IsRefusedAndMovesNoReview(JobStage from, string linked)
+	{
+		// Arrange
+		Save(new Job(42, "Add User search", from, 1, []));
+		await WriteReviewAsync("code", "the code review");
+		await WriteReviewAsync("security", "the security review");
+		await File.WriteAllTextAsync(
+			Path.Combine(_jobs.For(42).Path, "approval.json"), "the approval", TestContext.Current.CancellationToken);
+		string folder = LinkTheFolder($"factory/jobs/42/{linked}");
+		string[] before = LinkedFolder.Contents(_folder.Path);
+		List<TimeSpan> waits = [];
+
+		// Act
+		Outcome<Job> moved = await CountingWaits(waits).MoveAsync(
+			42, JobStage.Build, "review findings", TestContext.Current.CancellationToken);
+
+		// Assert
+		moved.ErrorCode.Should().Be("JobFile.Unwritable");
+		moved.Message.Should().Contain($"{folder} is a link");
+		waits.Should().BeEmpty();
+		LinkedFolder.Contents(_folder.Path).Where(entry => !entry.StartsWith(LockEntry, StringComparison.Ordinal))
+			.Should().Equal(before);
+		int changes = from == JobStage.Escalated ? 1 : 0;
+		await _issues.Received(changes).RemoveLabelAsync(42, "workshop:in-progress", Arg.Any<CancellationToken>());
+		await _issues.Received(changes).AddLabelAsync(42, "workshop:needs-human", Arg.Any<CancellationToken>());
+		await _issues.ReceivedWithAnyArgs(2 * changes)
+			.AddLabelAsync(default, default!, TestContext.Current.CancellationToken);
+		await _issues.ReceivedWithAnyArgs(2 * changes)
+			.RemoveLabelAsync(default, default!, TestContext.Current.CancellationToken);
+	}
+
+	[Theory]
+	[InlineData("new", "factory", true)]
+	[InlineData("new", "factory/jobs", true)]
+	[InlineData("new", "factory/jobs/42", true)]
+	[InlineData("new", "factory/jobs/42", false)]
+	[InlineData("next", "factory", true)]
+	[InlineData("next", "factory/jobs", true)]
+	[InlineData("next", "factory/jobs/42", true)]
+	[InlineData("next", "factory/jobs/42", false)]
+	public async Task StartAsync_LinkedJobFolder_IsRefusedBeforeGitHubChanges(
+		string command, string linked, bool targetExists)
+	{
+		// Arrange
+		string folder = LinkTheFolder(linked, targetExists);
+		string[] before = LinkedFolder.Contents(_folder.Path);
+
+		// Act
+		Outcome<Job> outcome = await StartOrMoveAsync(command);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("JobFile.Unwritable");
+		outcome.Message.Should().Contain($"{folder} is a link");
+		LinkedFolder.Contents(_folder.Path).Should().Equal(before);
+		await _issues.DidNotReceiveWithAnyArgs().AddLabelAsync(default, default!, TestContext.Current.CancellationToken);
+		await _issues.DidNotReceiveWithAnyArgs()
+			.RemoveLabelAsync(default, default!, TestContext.Current.CancellationToken);
+		await _issues.DidNotReceiveWithAnyArgs().CommentAsync(default, default!, TestContext.Current.CancellationToken);
+	}
+
+	/// Each save of an answer, a set of research questions or a question, and a folder above its file that is a link.
+	public static TheoryData<string, string> LinkedSaves
+	{
+		get
+		{
+			TheoryData<string, string> rows = [];
+			foreach (string save in (string[])["SaveAnswer", "SaveAnswerAsync", "SaveResearch", "SaveQuestion"])
+			{
+				rows.Add(save, "factory");
+				rows.Add(save, "factory/jobs");
+				rows.Add(save, "factory/jobs/42");
+			}
+
+			return rows;
+		}
+	}
+
+	// The review holds a lesson, which SaveAnswerAsync adds to the list every job shares.
+	[Theory]
+	[MemberData(nameof(LinkedSaves))]
+	public async Task Save_LinkedJobFolder_FailsWithUnwritableAndChangesNothing(string save, string linked)
+	{
+		// Arrange
+		DependOnFluentAssertions();
+		Save(new Job(42, "Add User search", JobStage.Review, 1, []));
+		foreach (string name in (string[])["review-code.json", "research-questions.json", "question.json"])
+		{
+			await File.WriteAllTextAsync(
+				Path.Combine(_jobs.For(42).Path, name), "the earlier text", TestContext.Current.CancellationToken);
+		}
+
+		string folder = LinkTheFolder(linked);
+		string[] before = LinkedFolder.Contents(_folder.Path);
+		const string Review = """
+			{ "issue": 42, "reviewer": "code", "verdict": "pass",
+			  "findings": [ { "severity": "advisory", "problem": "x", "lesson": "Assert the exact value" } ] }
+			""";
+		const string Questions = """
+			{ "questions": [ { "package": "FluentAssertions", "version": "8.11.0", "question": "Does it compare order?" } ] }
+			""";
+		const string Question =
+			"""{ "question": "Merge it now?", "options": [ { "label": "Go ahead", "say": "go ahead" } ], "suggested": 0 }""";
+
+		// Act
+		Outcome<string> outcome = save switch
+		{
+			"SaveAnswer" => _pipeline.SaveAnswer(42, "code", Review),
+			"SaveAnswerAsync" =>
+				await _pipeline.SaveAnswerAsync(42, "code", Review, TestContext.Current.CancellationToken),
+			"SaveResearch" => _pipeline.SaveResearch(42, Questions),
+			_ => _pipeline.SaveQuestion(42, Question),
+		};
+
+		// Assert
+		outcome.ErrorCode.Should().Be("JobFile.Unwritable");
+		outcome.Message.Should().Contain($"{folder} is a link");
+		LinkedFolder.Contents(_folder.Path).Should().Equal(before);
+		_pipeline.LessonsWarning.Should().BeNull();
+	}
+
+	// Puts a link to a folder elsewhere, which gets what the folder held, in this one's place, and gives its path.
+	private string LinkTheFolder(string linked, bool targetExists = true)
+	{
+		string folder = Path.Combine(_folder.Path, linked);
+		_ = new LinkedFolder(folder, Path.Combine(_folder.Path, "elsewhere"), targetExists);
+		return folder;
+	}
+
+	private Pipeline CountingWaits(List<TimeSpan> waits)
+	{
+		return new Pipeline(
+			_jobs, s_config, _issues, _pulls, new FixedTime(FixedTime.Noon),
+			delay: (wait, _) =>
+			{
+				waits.Add(wait);
+				return Task.CompletedTask;
+			});
+	}
+
+	// How LinkedFolder.Contents starts the entry of the lock a save in a real job folder leaves behind.
+	private string LockEntry => Path.Combine(_jobs.For(42).Path, "job.lock:");
+
 	// Stops job 42 through a second Pipeline, as another job.cs run would, and resumes it when asked.
 	private async Task StopAsync(bool resume)
 	{
