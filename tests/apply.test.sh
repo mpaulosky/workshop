@@ -2316,6 +2316,11 @@ equals "the Workshop's settings run the team-message hook before SendMessage, re
 	"$(jq -r '.hooks.PreToolUse[] | select(.matcher == "SendMessage") | .hooks[].command' "$source_dir/.claude/settings.json")"
 equals "a reapply copies the team-message hook" yes \
 	"$(grep -qx '.claude/hooks/team-message.py' "$source_dir/owned.txt" && echo yes || echo no)"
+# The hook looks for the leads' records in the home folder, so this part has one of its own, until its end.
+team_person_home="${HOME-}"
+export HOME="$work/team-home"
+team_records="$HOME/.cache/workshop-team-leads/$(basename "$(cd "$source_dir" && pwd -P)")"
+mkdir -p "$team_records"
 # Loads the hook as it is, as a module, and runs it on a fake process tree: the tree's root and the process the walk
 # starts at are set there, since the hook takes them from nothing a caller could set.
 team_harness='
@@ -2349,12 +2354,15 @@ team_event() {
 }
 # The exit code for that SendMessage, on the fake process tree a third argument names.
 team_code() { team_event_code "$(team_event "$1" "${2:-}")" "${3:-}"; }
-# One process of a fake tree, laid out as /proc has it: the tree, the process, its parent, then its arguments.
+# One process of a fake tree, laid out as /proc has it: the tree, the process, its parent, then its arguments. Its start
+# time is its process id with two noughts after it.
 team_process() {
 	local dir="$1/$2"
 	mkdir -p "$dir"
 	printf 'Name:\tx\nUmask:\t0022\nState:\tS (sleeping)\nTgid:\t%s\nPid:\t%s\nPPid:\t%s\nTracerPid:\t0\n' "$2" "$2" "$3" \
 		>"$dir/status"
+	printf '%s (x) S %s %s %s 0 -1 4194304 389 635 0 0 11 12 13 14 20 0 1 0 %s00 9302016 1197\n' "$2" "$3" "$2" "$2" "$2" \
+		>"$dir/stat"
 	shift 3
 	printf '%s\0' "$@" >"$dir/cmdline"
 }
@@ -2374,11 +2382,15 @@ team_tree() {
 team_binary=/home/u/.local/share/claude/versions/2.1.355
 team_live=("$team_binary" --agent-id job-5@session-a --agent-name job-5 --team-name session-a --agent-color yellow
 	--parent-session-id edbc780a-fc96-47c5-835a-a1fcd3b4087d --agent-type workshop-builder)
+# The record of the launching process (200) every fake tree has, as a lead's --record writes it.
+team_record_lead() { printf '200 20000\n' >"$team_records/200"; }
+team_record_lead
 lead_tree="$(team_tree lead 1 claude)"
 for to in job-1 job-42 job-1234 team-lead; do
 	equals "lets the lead's SendMessage reach $to" 0 "$(team_code "$to" "" "$lead_tree")"
 done
-# A teammate in its own pane, whose input names no agent: only its Claude process's flags tell it from the lead.
+# A teammate in its own pane, whose input names no agent: its Claude process's flags refuse it, even with a record of
+# that process, and one whose flags have other names is refused for having no record.
 pane_refused() {
 	local row="$1"
 	shift
@@ -2392,6 +2404,9 @@ pane_refused "--agent-name=job-5 as one argument" claude --agent-name=job-5
 pane_refused "--parent-session-id=edbc780a as one argument" claude --parent-session-id=edbc780a
 pane_refused "--agent-name after an argument that isn't UTF-8" claude $'\xff\xfe\xc3' --agent-name job-5
 pane_refused "node with --agent-name" node --agent-name job-5
+rm "$team_records/200"
+pane_refused "renamed flags and no record" claude --member-name job-5 --lead-session-id edbc780a
+team_record_lead
 # A program whose name only starts with claude isn't Claude: the walk goes on past it to the teammate's Claude.
 wrapper_tree="$(team_tree refused-wrapper 100 claude-wrapper)"
 team_process "$wrapper_tree" 100 1 "${team_live[@]}"
@@ -2399,7 +2414,8 @@ equals "refuses a pane teammate's SendMessage to another job: a claude-wrapper b
 	"$(team_code job-6 "" "$wrapper_tree")"
 equals "lets a pane teammate's SendMessage reach the lead" 0 \
 	"$(team_code team-lead "" "$(team_tree live-to-lead 1 "${team_live[@]}")")"
-# The nearest Claude process decides, by its whole arguments: a teammate's Claude above a lead's doesn't count.
+# The nearest Claude process decides, by its record and its whole arguments: a teammate's Claude above a recorded lead's
+# doesn't count.
 lead_let() {
 	local row="$1" tree="$2"
 	equals "lets a lead's SendMessage reach a job: $row" 0 "$(team_code job-6 "" "$tree")"
@@ -2476,12 +2492,14 @@ unread_tree="$(team_tree unread-above 1 "${team_live[@]}")"
 rm -r "${unread_tree:?}/200"
 unread "the starting process reads well and the next one up has no entry" "$unread_tree"
 # What a refusal says of its sender on stderr, for an event on a fake tree: "unidentified" for a walk that couldn't
-# tell, "teammate" for a Claude the walk recognised, "named" for an agent the input names, "unjudged" for the general
-# reason of a hook that failed, then "refused" for the words every refusal ends with.
+# tell, "unrecorded" for a Claude no record names, "teammate" for a Claude the walk recognised by its flags, "named" for
+# an agent the input names, "unjudged" for the general reason of a hook that failed, then "refused" for the words every
+# refusal ends with.
 team_reason() {
 	local said out=""
 	said="$(printf '%s' "$1" | timeout 20 python3 -I -c "$team_harness" "$team_hook" "$2" 300 2>&1 >/dev/null || true)"
 	if [[ "$said" == *"the sender couldn't be identified"* ]]; then out+="unidentified "; fi
+	if [[ "$said" == *"the sender isn't a recorded lead"* ]]; then out+="unrecorded "; fi
 	if [[ "$said" == *"from a teammate"* ]]; then out+="teammate "; fi
 	if [[ "$said" == *'from "'* ]]; then out+="named "; fi
 	if [[ "$said" == *"couldn't judge the call"* ]]; then out+="unjudged "; fi
@@ -2492,6 +2510,10 @@ for index in "${!undecided_rows[@]}"; do
 	equals "says the sender couldn't be identified only when the walk is undecided: ${undecided_rows[index]}" \
 		"unidentified refused " "$(team_reason "$(team_event job-6)" "${undecided_trees[index]}")"
 done
+rm "$team_records/200"
+equals "says the sender couldn't be identified only when the walk is undecided: a plain claude with no record" \
+	"unrecorded refused " "$(team_reason "$(team_event job-6)" "$lead_tree")"
+team_record_lead
 live_tree="$(team_tree live-reason 1 "${team_live[@]}")"
 equals "says the sender couldn't be identified only when the walk is undecided: a teammate the walk recognised" \
 	"teammate refused " "$(team_reason "$(team_event job-6)" "$live_tree")"
@@ -2524,24 +2546,30 @@ if [[ -r /proc/self/cmdline ]]; then
 	mkdir -p "$work/team-bin"
 	ln -s "$(command -v bash)" "$work/team-bin/claude"
 	# The first argument is what the hook itself is run with, which the stand-in reads from its environment, so it is
-	# in no command line but the hook's own; the rest are the stand-in's arguments.
+	# in no command line but the hook's own; the rest are the stand-in's arguments. It records itself first, as a lead
+	# does, unless team_record is "no".
 	team_real_code() {
 		local code=0 hook_arguments="$1"
 		shift
 		# shellcheck disable=SC2016 # the stand-in's own script
-		team_event job-6 | TEAM_HOOK_ARGUMENTS="$hook_arguments" PATH="$work/team-bin:$PATH" claude -c \
-			'python3 -I "$1" $TEAM_HOOK_ARGUMENTS >/dev/null 2>&1; code=$?; exit "$code"' claude "$team_hook" "$@" ||
+		team_event job-6 | TEAM_HOOK_ARGUMENTS="$hook_arguments" TEAM_RECORD="${team_record:-yes}" \
+			PATH="$work/team-bin:$PATH" claude -c \
+			'if [[ "$TEAM_RECORD" == yes ]]; then python3 -I "$1" --record </dev/null >/dev/null 2>&1; fi
+			python3 -I "$1" $TEAM_HOOK_ARGUMENTS >/dev/null 2>&1; code=$?; exit "$code"' claude "$team_hook" "$@" ||
 			code=$?
 		printf '%s' "$code"
 	}
 	equals "reads the real process tree when run as a script: teammate" 2 "$(team_real_code "" --agent-name job-5)"
 	equals "reads the real process tree when run as a script: lead" 0 "$(team_real_code "")"
+	equals "reads the real process tree when run as a script: a claude that didn't record itself" 2 \
+		"$(team_record=no team_real_code "")"
 	equals "reads the real process tree when run as a script: lead, the hook itself given --agent-name" 0 \
 		"$(team_real_code "--agent-name job-5")"
+	team_record_lead # recording removed it, since the machine has no such process
 else
 	echo "SKIP: reads the real process tree when run as a script: this machine has no /proc/self/cmdline"
 fi
-equals "takes its process tree from nothing a caller sets" 0 "$(grep -cE 'environ|getenv|argv' "$team_hook" || true)"
+equals "takes its process tree from nothing a caller sets" 0 "$(grep -cE 'environ|getenv' "$team_hook" || true)"
 # What a text says of the pane teammate: "gap" while it, or the whole text a second argument gives, still can't tell
 # one from the lead, then each thing it names.
 team_says() {
@@ -2565,16 +2593,17 @@ team_unidentified() {
 	local text out="" phrase
 	text="$(tr -s '[:space:]' ' ' <<<"$1")"
 	for phrase in "the sender couldn't be identified" "team mode doesn't work on a machine without \`/proc\`" \
-		"undocumented" "brings the gap back"; do
+		"undocumented"; do
 		if [[ "$text" == *"$phrase"* ]]; then out+="[$phrase]"; fi
 	done
-	for phrase in "can still reach another job's teammate" "Two things are left of the gap"; do
+	for phrase in "can still reach another job's teammate" "Two things are left of the gap" \
+		"brings the gap back"; do
 		if [[ "$text" == *"$phrase"* ]]; then out+="[old: $phrase]"; fi
 	done
 	printf '%s' "$out"
 }
 team_unidentified_said="[the sender couldn't be identified][team mode doesn't work on a machine without \`/proc\`]"
-team_unidentified_said+="[undocumented][brings the gap back]"
+team_unidentified_said+="[undocumented]"
 equals ".claude/hooks/team-message.py says an unidentified sender is refused" "$team_unidentified_said" \
 	"$(team_unidentified "$(python3 -I -c 'import ast, sys; print(ast.get_docstring(ast.parse(open(sys.argv[1]).read())))' "$team_hook")")"
 equals "factory/docs/workshop.md says an unidentified sender is refused" "$team_unidentified_said" \
@@ -2597,6 +2626,7 @@ equals "lets a tool other than SendMessage run" 0 "$(team_event_code '{"tool_nam
 said="$(jq -n '{tool_name: "SendMessage", tool_input: {to: "a9640e36147c42b24"}}' | python3 -I "$team_hook" 2>&1 >/dev/null ||
 	true)"
 contains "says to start a fresh agent" "start a fresh agent" "$said"
+export HOME="$team_person_home"
 has_rule() { jq -e --arg list "$1" --arg rule "$2" '.permissions[$list] | index($rule)' "$source_dir/.claude/settings.json" >/dev/null; }
 for rule in 'Read(**/.env)' 'Read(**/.env.*)' 'Bash(git * --hard*)' 'Bash(git checkout -- *)' 'Bash(git restore *)' \
 	'Bash(git checkout * -- *)' 'Bash(git clean*)' 'Bash(git stash drop*)' 'Bash(git -C * clean*)' \

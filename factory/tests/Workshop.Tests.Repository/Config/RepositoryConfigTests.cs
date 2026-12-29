@@ -759,4 +759,801 @@ public sealed class RepositoryConfigTests
 
 		return count;
 	}
+
+	// The message hook's general reason, which every refusal of a call it judged ends with.
+	private const string TeamGeneralReason =
+		"SendMessage reaches only a team's members: the lead may message a job's teammate (job-<n>), and anyone the "
+		+ "team's lead (team-lead). To have another agent go on, start a fresh agent with a prompt that says what to do, as "
+		+ "the Workshop does for a reviewer whose answer was cut off.\n";
+
+	private const string UnrecordedSender =
+		"SendMessage to \"job-6\" refused: the sender isn't a recorded lead, and only the lead messages a job. "
+		+ TeamGeneralReason;
+
+	private const string TeammateSender =
+		"SendMessage to \"job-6\" from a teammate refused: only the lead messages a job. " + TeamGeneralReason;
+
+	// The bug: a Claude counted as the lead for carrying neither of two flags, so a release that renames them would let
+	// a teammate message another job's.
+	[Theory]
+	[InlineData("a teammate with renamed flags")]
+	[InlineData("no records folder")]
+	[InlineData("an empty records folder")]
+	[InlineData("another live Claude's record")]
+	[InlineData("a recorded lead above it")]
+	[InlineData("a blank HOME")]
+	[InlineData("a relative HOME")]
+	public async Task TeamMessageHook_SendersClaudeHasNoRecord_RefusesAMessageToAJob(string row)
+	{
+		// Arrange
+		using TeamMessageHook hook = new();
+		string[] arguments = row == "a teammate with renamed flags"
+			? ["claude", "--member-name", "job-5", "--lead-session-id", "abc"]
+			: ["claude"];
+		hook.AddClaude(200, 12345, arguments);
+		switch (row)
+		{
+			case "an empty records folder":
+				Directory.CreateDirectory(hook.Records);
+				break;
+			case "another live Claude's record":
+				hook.AddProcess(400, 1, 12345, "claude");
+				hook.WriteRecord("400", "400 12345\n");
+				break;
+			case "a recorded lead above it":
+				hook.AddProcess(100, 1, 5000, "claude");
+				hook.AddProcess(200, 100, 12345, "claude");
+				hook.WriteRecord("100", "100 5000\n");
+				break;
+			case "a blank HOME":
+				hook.HomeVariable = "";
+				break;
+			case "a relative HOME":
+				hook.WriteRecord("200", "200 12345\n");
+				hook.HomeVariable = "home"; // the hook runs in the folder above it, so the name leads to the record
+				break;
+		}
+
+		// Act
+		HookResult result = await hook.MessageAsync("job-6");
+
+		// Assert
+		result.Should().Be(new HookResult(2, "", UnrecordedSender));
+	}
+
+	[Theory]
+	[InlineData("a folder")]
+	[InlineData("an empty file")]
+	[InlineData("whitespace only")]
+	[InlineData("text that isn't numbers")]
+	[InlineData("bytes that aren't UTF-8")]
+	[InlineData("no start time")]
+	[InlineData("a second line")]
+	[InlineData("a link to a valid record")]
+	[InlineData("a named pipe")]
+	[InlineData("a start time that begins the process's")]
+	[InlineData("a start time the process's begins")]
+	[InlineData("a reused process id")]
+	[InlineData("another process id inside")]
+	[InlineData("the process's stat missing")]
+	[InlineData("the process's stat malformed")]
+	[InlineData("the process's stat missing and an empty record")]
+	public async Task TeamMessageHook_RecordThatDoesNotCount_RefusesAMessageToAJob(string row)
+	{
+		// Arrange
+		using TeamMessageHook hook = new();
+		hook.AddClaude(200, 12345, "claude");
+		string record = Path.Combine(hook.Records, "200");
+		string content = row switch
+		{
+			"an empty file" or "the process's stat missing and an empty record" => "",
+			"whitespace only" => " \n",
+			"text that isn't numbers" => "lead now\n",
+			"no start time" => "200\n",
+			"a second line" => "200 12345\n200 12345\n",
+			"a start time that begins the process's" => "200 1234\n",
+			"a start time the process's begins" => "200 123456\n",
+			"a reused process id" => "200 99999\n",
+			"another process id inside" => "400 12345\n",
+			_ => "200 12345\n",
+		};
+		hook.WriteRecord("200", content);
+		switch (row)
+		{
+			case "a folder":
+				File.Delete(record);
+				Directory.CreateDirectory(record);
+				break;
+			case "bytes that aren't UTF-8":
+				await File.WriteAllBytesAsync(record, [0xff, 0xfe, 0xc3], TestContext.Current.CancellationToken);
+				break;
+			case "a link to a valid record":
+				string target = Path.Combine(hook.Scratch, "valid-record");
+				File.Move(record, target);
+				File.CreateSymbolicLink(record, target);
+				break;
+			case "a named pipe":
+				File.Delete(record);
+				using (Process mkfifo = Process.Start("mkfifo", [record]))
+				{
+					await mkfifo.WaitForExitAsync(TestContext.Current.CancellationToken);
+					mkfifo.ExitCode.Should().Be(0, "mkfifo makes the named pipe");
+				}
+
+				break;
+			case "the process's stat missing" or "the process's stat missing and an empty record":
+				File.Delete(hook.StatOf(200));
+				break;
+			case "the process's stat malformed":
+				hook.WriteMalformedStat(200);
+				break;
+		}
+
+		// Act
+		HookResult result = await hook.MessageAsync("job-6");
+
+		// Assert
+		result.Should().Be(new HookResult(2, "", UnrecordedSender));
+	}
+
+	[Theory]
+	[InlineData("--agent-name", "job-5")]
+	[InlineData("--parent-session-id", "abc")]
+	[InlineData("--agent-name=job-5")]
+	[InlineData("--parent-session-id=abc")]
+	public async Task TeamMessageHook_RecordedClaudeWithATeammateFlag_RefusesAMessageToAJob(params string[] flag)
+	{
+		// Arrange
+		using TeamMessageHook hook = new();
+		hook.AddClaude(200, 12345, ["claude", .. flag]);
+		hook.WriteRecord("200", "200 12345\n");
+
+		// Act
+		HookResult result = await hook.MessageAsync("job-6");
+
+		// Assert
+		result.Should().Be(new HookResult(2, "", TeammateSender));
+	}
+
+	[Theory]
+	[InlineData(".cache is missing")]
+	[InlineData("the folder is there")]
+	[InlineData("recorded twice")]
+	[InlineData("an earlier record with another start time")]
+	[InlineData("a link at the record's name")]
+	[InlineData("a program name with spaces and brackets")]
+	[InlineData("XDG_CACHE_HOME set elsewhere")]
+	[InlineData("run through a link with another name")]
+	[InlineData("stdin held open")]
+	[InlineData("stdin that isn't JSON")]
+	public async Task TeamMessageHook_Record_WritesTheLeadsProcessIdAndStartTime(string row)
+	{
+		// Arrange
+		using TeamMessageHook hook = new();
+		hook.AddClaude(200, 12345, "claude");
+		string elsewhere = Path.Combine(hook.Scratch, "elsewhere");
+		string? stdin = "";
+		switch (row)
+		{
+			case "the folder is there":
+				Directory.CreateDirectory(hook.Records);
+				break;
+			case "an earlier record with another start time":
+				hook.WriteRecord("200", "200 99999\n");
+				break;
+			case "a link at the record's name":
+				TeamMessageHook.WriteText(elsewhere, "kept\n");
+				Directory.CreateDirectory(hook.Records);
+				File.CreateSymbolicLink(Path.Combine(hook.Records, "200"), elsewhere);
+				break;
+			case "a program name with spaces and brackets":
+				hook.WriteStat(200, "(cla) ude (1)", 12345);
+				break;
+			case "XDG_CACHE_HOME set elsewhere":
+				Directory.CreateDirectory(elsewhere);
+				hook.CacheVariable = elsewhere;
+				break;
+			case "run through a link with another name":
+				hook.Checkout = hook.LinkToTheCheckout();
+				break;
+			case "stdin held open":
+				stdin = null;
+				break;
+			case "stdin that isn't JSON":
+				stdin = "not json";
+				break;
+		}
+
+		string[] made = [.. hook.RecordFolders.Where(folder => !Directory.Exists(folder))];
+
+		// Act
+		List<HookResult> results = [await hook.RunAsync(["--record"], stdin)];
+		if (row == "recorded twice")
+		{
+			results.Add(await hook.RunAsync(["--record"], stdin));
+		}
+
+		// Assert
+		results.Should().AllBeEquivalentTo(new HookResult(0, "RECORDED 200\n", ""));
+		string record = Path.Combine(hook.Scratch, "home", ".cache", "workshop-team-leads", "sample-repo", "200");
+		TeamMessageHook.EntriesOf(hook.Records).Should().Equal("200");
+		new FileInfo(record).LinkTarget.Should().BeNull("the record is a plain file, never a link");
+		TeamMessageHook.TextOf(record).Should().Be("200 12345\n");
+		foreach (string folder in made)
+		{
+			ModeOf(folder).Should().Be(
+				UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, $"only its user opens {folder}");
+		}
+
+		if (row == "a link at the record's name")
+		{
+			TeamMessageHook.TextOf(elsewhere).Should().Be("kept\n");
+		}
+		else if (row == "XDG_CACHE_HOME set elsewhere")
+		{
+			TeamMessageHook.EntriesOf(elsewhere).Should().BeEmpty();
+		}
+	}
+
+	[Theory]
+	[InlineData("nothing")]
+	[InlineData("one gone record")]
+	[InlineData("several gone records")]
+	[InlineData("a reused process id's record")]
+	[InlineData("a file named notes")]
+	[InlineData("a folder named by a gone process id")]
+	[InlineData("a live process whose stat is missing")]
+	[InlineData("a live process whose stat is malformed")]
+	[InlineData("a dangling link named by a gone process id")]
+	[InlineData("2000 gone records and both at once")]
+	public async Task TeamMessageHook_TwoLeadsRecord_BothPassAndRecordsOfGoneProcessesGo(string row)
+	{
+		// Arrange
+		using TeamMessageHook hook = new();
+		hook.AddClaude(200, 12345, "claude");
+		hook.AddProcess(400, 1, 23456, "claude");
+		hook.AddProcess(500, 400, 23499, "/bin/sh", "-c", "the hook");
+		string odd = Path.Combine(hook.Records, "6000");
+		string[] kept = [];
+		switch (row)
+		{
+			case "one gone record":
+				hook.WriteGoneRecords(1);
+				break;
+			case "several gone records":
+				hook.WriteGoneRecords(20);
+				break;
+			case "a reused process id's record":
+				hook.AddProcess(600, 1, 888, "/usr/bin/tmux");
+				hook.WriteRecord("600", "600 777\n");
+				break;
+			case "a file named notes":
+				hook.WriteRecord("notes", "mine\n");
+				kept = ["notes"];
+				break;
+			// The odd entry is made in the middle, so gone records come after it whichever way the folder is listed.
+			case "a folder named by a gone process id":
+				hook.WriteGoneRecords(10);
+				Directory.CreateDirectory(odd);
+				TeamMessageHook.WriteText(Path.Combine(odd, "inside"), "mine\n");
+				hook.WriteGoneRecords(10, 8000);
+				kept = ["6000"];
+				break;
+			case "a dangling link named by a gone process id":
+				hook.WriteGoneRecords(10);
+				File.CreateSymbolicLink(odd, Path.Combine(hook.Scratch, "nowhere"));
+				hook.WriteGoneRecords(10, 8000);
+				break;
+			case "a live process whose stat is missing" or "a live process whose stat is malformed":
+				hook.AddProcess(600, 1, 777, "claude");
+				hook.WriteRecord("600", "600 777\n");
+				kept = ["600"];
+				if (row == "a live process whose stat is missing")
+				{
+					File.Delete(hook.StatOf(600));
+				}
+				else
+				{
+					hook.WriteMalformedStat(600);
+				}
+
+				break;
+			case "2000 gone records and both at once":
+				hook.WriteGoneRecords(2000);
+				break;
+		}
+
+		// Act
+		Task<HookResult> firstRun = hook.RunAsync(["--record"], "", 300);
+		if (row != "2000 gone records and both at once")
+		{
+			await firstRun;
+		}
+
+		HookResult second = await hook.RunAsync(["--record"], "", 500);
+		HookResult first = await firstRun;
+		string[] entries = [.. TeamMessageHook.EntriesOf(hook.Records)
+			.Where(entry => entry != "6000" || row != "a dangling link named by a gone process id")];
+		HookResult firstMessage = await hook.MessageAsync("job-6", 300);
+		HookResult secondMessage = await hook.MessageAsync("job-6", 500);
+
+		// Assert
+		first.Should().Be(new HookResult(0, "RECORDED 200\n", ""));
+		second.Should().Be(new HookResult(0, "RECORDED 400\n", ""));
+		entries.Should().BeEquivalentTo(["200", "400", .. kept]);
+		firstMessage.Should().Be(new HookResult(0, "", ""));
+		secondMessage.Should().Be(new HookResult(0, "", ""));
+		if (row == "a folder named by a gone process id")
+		{
+			TeamMessageHook.TextOf(Path.Combine(odd, "inside")).Should().Be("mine\n");
+		}
+		else if (kept.Length > 0)
+		{
+			TeamMessageHook.TextOf(Path.Combine(hook.Records, kept[0])).Should().Be(kept[0] == "notes" ? "mine\n" : "600 777\n");
+		}
+	}
+
+	[Theory]
+	[InlineData("a Claude with --agent-name")]
+	[InlineData("a Claude with --parent-session-id")]
+	[InlineData("no Claude up to the top of the tree")]
+	[InlineData("the process's stat missing")]
+	[InlineData("the process's stat malformed")]
+	[InlineData("a plain file in the place of .cache")]
+	[InlineData("a blank HOME")]
+	[InlineData("a relative HOME")]
+	public async Task TeamMessageHook_RecordThatCannotBeMade_ExitsOneAndLeavesTheRecordsAsTheyWere(string row)
+	{
+		// Arrange
+		using TeamMessageHook hook = new();
+		string[] arguments = row switch
+		{
+			"a Claude with --agent-name" => ["claude", "--agent-name", "job-5"],
+			"a Claude with --parent-session-id" => ["claude", "--parent-session-id", "abc"],
+			"no Claude up to the top of the tree" => ["/usr/bin/tmux", "new-session"],
+			_ => ["claude"],
+		};
+		hook.AddClaude(200, 12345, arguments);
+		string cache = Path.Combine(hook.Scratch, "home", ".cache");
+		bool folderCanExist = row != "a plain file in the place of .cache";
+		if (folderCanExist)
+		{
+			hook.WriteRecord("7000", "7000 1\n");
+		}
+		else
+		{
+			TeamMessageHook.WriteText(cache, "mine\n");
+		}
+
+		switch (row)
+		{
+			case "the process's stat missing":
+				File.Delete(hook.StatOf(200));
+				break;
+			case "the process's stat malformed":
+				hook.WriteMalformedStat(200);
+				break;
+			case "a blank HOME":
+				hook.HomeVariable = "";
+				break;
+			case "a relative HOME":
+				hook.HomeVariable = "home";
+				break;
+		}
+
+		// Act
+		HookResult result = await hook.RunAsync(["--record"], "");
+
+		// Assert
+		ShouldHaveFailedWithAReason(result);
+		if (folderCanExist)
+		{
+			TeamMessageHook.EntriesOf(hook.Records).Should().Equal("7000");
+			TeamMessageHook.TextOf(Path.Combine(hook.Records, "7000")).Should().Be("7000 1\n");
+		}
+		else
+		{
+			TeamMessageHook.TextOf(cache).Should().Be("mine\n");
+		}
+	}
+
+	[Fact]
+	public async Task TeamMessageHook_RecordWhoseWriteFails_ExitsOneAndRemovesNothing()
+	{
+		// Arrange
+		using TeamMessageHook hook = new();
+		hook.AddClaude(200, 12345, "claude");
+		hook.WriteRecord("7000", "7000 1\n");
+		string inTheWay = Path.Combine(hook.Records, "200");
+		Directory.CreateDirectory(inTheWay);
+		TeamMessageHook.WriteText(Path.Combine(inTheWay, "inside"), "mine\n");
+
+		// Act
+		HookResult result = await hook.RunAsync(["--record"], "");
+
+		// Assert
+		ShouldHaveFailedWithAReason(result);
+		TeamMessageHook.EntriesOf(hook.Records).Should().Equal("200", "7000");
+		TeamMessageHook.TextOf(Path.Combine(hook.Records, "7000")).Should().Be("7000 1\n");
+		TeamMessageHook.TextOf(Path.Combine(inTheWay, "inside")).Should().Be("mine\n");
+	}
+
+	// The stand-in lead is a link named claude to bash, which runs --record and the settings' own command as its
+	// children, on the machine's own processes.
+	[Theory]
+	[InlineData("job-1", false)]
+	[InlineData("job-1234", false)]
+	[InlineData("job-6", true)]
+	public async Task TeamMessageHook_LeadRecordedOnTheRealProcessTree_ReachesAJob(string to, bool byAnEarlierLead)
+	{
+		// Arrange
+		Assert.SkipUnless(File.Exists("/proc/self/stat"), "The hook reads the processes from /proc.");
+		using TeamMessageHook hook = new();
+		string record = TeamMessageHook.RecordCommand(hook.Checkout);
+		string message = hook.MessageCommand(to);
+
+		// Act
+		HookResult recorded;
+		HookResult result;
+		if (byAnEarlierLead)
+		{
+			recorded = await hook.RunAsLeadAsync(hook.Checkout, record);
+			result = await hook.RunAsLeadAsync(hook.Checkout, message);
+		}
+		else
+		{
+			recorded = result = await hook.RunAsLeadAsync(hook.Checkout, record, message);
+		}
+
+		// Assert
+		string pid = TeamMessageHook.EntriesOf(hook.Records).Should().ContainSingle().Subject;
+		recorded.StandardOutput.Should().Be($"RECORDED {pid}\n");
+		result.ExitCode.Should().Be(byAnEarlierLead ? 2 : 0);
+		result.StandardError.Should().Be(byAnEarlierLead ? UnrecordedSender : "");
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public async Task TeamMessageHook_RecordedAndCheckedThroughDifferentPaths_ReachesAJob(bool recordThroughTheLink)
+	{
+		// Arrange
+		Assert.SkipUnless(File.Exists("/proc/self/stat"), "The hook reads the processes from /proc.");
+		using TeamMessageHook hook = new();
+		string link = hook.LinkToTheCheckout();
+		string recordPath = recordThroughTheLink ? link : hook.Checkout;
+		string messagePath = recordThroughTheLink ? hook.Checkout : link;
+
+		// Act
+		HookResult result = await hook.RunAsLeadAsync(
+			messagePath, TeamMessageHook.RecordCommand(recordPath), hook.MessageCommand("job-6"));
+
+		// Assert
+		string pid = TeamMessageHook.EntriesOf(hook.Records).Should().ContainSingle().Subject;
+		result.Should().Be(new HookResult(0, $"RECORDED {pid}\n", ""));
+	}
+
+	[Theory]
+	[InlineData("a teammate's Claude")]
+	[InlineData("a plain unrecorded Claude")]
+	[InlineData("an input that names an agent")]
+	[InlineData("a process tree that can't be read")]
+	[InlineData("a blank HOME")]
+	public async Task TeamMessageHook_MessageToTheLeadWithNoRecord_Runs(string row)
+	{
+		// Arrange
+		using TeamMessageHook hook = new();
+		if (row == "a teammate's Claude")
+		{
+			hook.AddClaude(200, 12345, "claude", "--agent-name", "job-5");
+		}
+		else if (row != "a process tree that can't be read")
+		{
+			hook.AddClaude(200, 12345, "claude");
+		}
+
+		if (row == "a blank HOME")
+		{
+			hook.HomeVariable = "";
+		}
+
+		string agent = row == "an input that names an agent" ? ", \"agent_type\": \"workshop-builder\"" : "";
+
+		// Act
+		HookResult result = await hook.RunAsync([], TeamMessageHook.Event("team-lead", agent));
+
+		// Assert
+		result.Should().Be(new HookResult(0, "", ""));
+	}
+
+	[Theory]
+	[InlineData("--record", "extra")]
+	[InlineData("extra", "--record")]
+	[InlineData("--record", "--record")]
+	[InlineData("--recorder")]
+	[InlineData("--record=1")]
+	[InlineData("--RECORD")]
+	[InlineData("")]
+	public async Task TeamMessageHook_ArgumentsOtherThanRecordAlone_RecordsNothingAndJudgesTheMessage(
+		params string[] arguments)
+	{
+		// Arrange
+		using TeamMessageHook hook = new();
+		hook.AddClaude(200, 12345, "claude");
+
+		// Act
+		HookResult result = await hook.RunAsync(arguments, TeamMessageHook.Event("job-6"));
+
+		// Assert
+		result.Should().Be(new HookResult(2, "", UnrecordedSender));
+		TeamMessageHook.EntriesOf(Path.Combine(hook.Scratch, "home")).Should().BeEmpty();
+	}
+
+	[Theory]
+	[InlineData(".claude/hooks/team-message.py")]
+	[InlineData("factory/docs/workshop.md")]
+	[InlineData("factory/CLAUDE.md")]
+	public void Docs_TeamMessageHook_SayTheLeadIsRecognisedByItsRecord(string file)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(file);
+
+		// Act
+		string text = ReadCollapsed(file);
+		if (file.EndsWith(".py", StringComparison.Ordinal))
+		{
+			text = text.Split("\"\"\"")[1]; // the docstring alone
+		}
+
+		// Assert
+		text.Should().Contain(
+				"The lead is recognised by its own record: for a message to a `job-<n>` whose input names no agent, the "
+				+ "nearest Claude above the hook must match a record by its process id and its start time from `/proc`.")
+			.And.Contain(
+				"The flags `--agent-name` and `--parent-session-id` stay as a second refusal, so a release that renames "
+				+ "them doesn't make a teammate the lead.")
+			.And.Contain(
+				"The records guard against mistakes and aren't a hard boundary, since a Claude allowed to run a command "
+				+ "outside the sandbox could record itself.")
+			.And.NotContain("brings the gap back")
+			.And.NotContain("One thing is left of the gap")
+			.And.NotContain("the walk stops there and the message runs, whatever runs above it");
+	}
+
+	private static void ShouldHaveFailedWithAReason(HookResult result)
+	{
+		result.ExitCode.Should().Be(1);
+		result.StandardOutput.Should().BeEmpty();
+		result.StandardError.Should().NotBeNullOrWhiteSpace().And.NotContain("Traceback");
+	}
+
+	private static UnixFileMode ModeOf(string folder)
+	{
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "The hook's folders have Unix modes.");
+		return OperatingSystem.IsWindows() ? UnixFileMode.None : File.GetUnixFileMode(folder);
+	}
+
+	private sealed record HookResult(int ExitCode, string StandardOutput, string StandardError);
+
+	// The real message hook, copied into a checkout named sample-repo, with a home folder of its own and a fake process
+	// tree laid out as /proc has it. Process 300 is the shell that runs the hook, as Claude Code runs one.
+	private sealed class TeamMessageHook : IDisposable
+	{
+		// Loads the hook as a module and sets its tree, since it takes that from nothing a caller could set.
+		private const string OnAFakeTree = """
+			import importlib.util
+			import sys
+
+			sys.dont_write_bytecode = True
+			spec = importlib.util.spec_from_file_location("team_message", sys.argv[1])
+			hook = importlib.util.module_from_spec(spec)
+			spec.loader.exec_module(hook)
+			hook.ROOT, hook.START = sys.argv[2], int(sys.argv[3])
+			sys.argv = [sys.argv[1], *sys.argv[4:]]
+			sys.exit(hook.main())
+			""";
+
+		private static readonly TimeSpan Limit = TimeSpan.FromSeconds(30);
+
+		public TeamMessageHook()
+		{
+			Scratch = Directory.CreateTempSubdirectory("team-message-test-").FullName;
+			HomeVariable = Path.Combine(Scratch, "home");
+			Checkout = Path.Combine(Scratch, "sample-repo");
+			Directory.CreateDirectory(HomeVariable);
+			Directory.CreateDirectory(Path.Combine(Checkout, ".claude", "hooks"));
+			File.Copy(Path.Combine(RepositoryRoot.Find(), ".claude", "hooks", "team-message.py"), HookIn(Checkout));
+		}
+
+		public string Scratch { get; }
+
+		// The path the hook is run through.
+		public string Checkout { get; set; }
+
+		public string HomeVariable { get; set; }
+
+		public string? CacheVariable { get; set; }
+
+		// Each folder down to the records, outermost first.
+		public string[] RecordFolders =>
+		[
+			Path.Combine(Scratch, "home", ".cache"),
+			Path.Combine(Scratch, "home", ".cache", "workshop-team-leads"),
+			Records,
+		];
+
+		public string Records => Path.Combine(Scratch, "home", ".cache", "workshop-team-leads", "sample-repo");
+
+		private string Tree => Path.Combine(Scratch, "proc");
+
+		public static string Event(string to, string more = "") =>
+			$$$"""
+			{"tool_name": "SendMessage", "tool_input": {"to": "{{{to}}}", "summary": "s", "message": "m"}{{{more}}}}
+			""";
+
+		// The names in a folder, none when it's missing.
+		public static string[] EntriesOf(string folder) => !Directory.Exists(folder)
+			? []
+			: [.. Directory.GetFileSystemEntries(folder).Select(entry => Path.GetFileName(entry)).Order(StringComparer.Ordinal)];
+
+		public static string TextOf(string file) => File.ReadAllText(file);
+
+		public static void WriteText(string file, string text) => File.WriteAllText(file, text);
+
+		// The command the workshop skill gives the lead, for the checkout at a path.
+		public static string RecordCommand(string checkout) =>
+			$"python3 -I '{HookIn(checkout)}' --record </dev/null";
+
+		// The settings' own command for the hook, run by a shell of its own as Claude Code runs it.
+		public string MessageCommand(string to)
+		{
+			using JsonDocument settings = JsonDocument.Parse(
+				File.ReadAllText(Path.Combine(RepositoryRoot.Find(), ".claude", "settings.json")));
+			string command = settings.RootElement.GetProperty("hooks").GetProperty("PreToolUse").EnumerateArray()
+				.Single(entry => entry.GetProperty("matcher").GetString() == "SendMessage")
+				.GetProperty("hooks").EnumerateArray().Single().GetProperty("command").GetString()!;
+			string script = Path.Combine(Scratch, "settings-command.sh");
+			string input = Path.Combine(Scratch, "event.json");
+			File.WriteAllText(script, command + "\n");
+			File.WriteAllText(input, Event(to));
+			return $"/bin/sh '{script}' <'{input}'";
+		}
+
+		public string LinkToTheCheckout()
+		{
+			string link = Path.Combine(Scratch, "another-name");
+			Directory.CreateSymbolicLink(link, Checkout);
+			return link;
+		}
+
+		// A tree of init, this process and the hook's shell under it.
+		public void AddClaude(int pid, int start, params string[] arguments)
+		{
+			AddProcess(1, 0, 1, "/sbin/init");
+			AddProcess(pid, 1, start, arguments);
+			AddProcess(300, pid, start + 7, "/bin/sh", "-c", "the hook");
+		}
+
+		public void AddProcess(int pid, int parent, int start, params string[] arguments)
+		{
+			string folder = Path.Combine(Tree, $"{pid}");
+			Directory.CreateDirectory(folder);
+			File.WriteAllText(Path.Combine(folder, "cmdline"), string.Concat(arguments.Select(argument => argument + "\0")));
+			File.WriteAllText(Path.Combine(folder, "status"), $"Name:\tx\nPid:\t{pid}\nPPid:\t{parent}\nTracerPid:\t0\n");
+			WriteStat(pid, "x", start);
+		}
+
+		public string StatOf(int pid) => Path.Combine(Tree, $"{pid}", "stat");
+
+		// A line as /proc has it: the program's name in brackets is the second field, the start time the 22nd.
+		public void WriteStat(int pid, string name, int start) => File.WriteAllText(
+			StatOf(pid),
+			$"{pid} ({name}) S 1 {pid} {pid} 0 -1 4194304 389 635 0 0 11 12 13 14 20 0 1 0 {start} 9302016 1197 "
+			+ "18446744073709551615 1 1 0 0 0 0 2 4 65536 1 0 0 17 8 0 0 0 0 0 0 0 0 0 0 0 0 0\n");
+
+		// Cut off before the start time.
+		public void WriteMalformedStat(int pid) =>
+			File.WriteAllText(StatOf(pid), $"{pid} (claude) S 1 {pid} {pid} 0 -1 4194304\n");
+
+		public void WriteRecord(string name, string content)
+		{
+			Directory.CreateDirectory(Records);
+			File.WriteAllText(Path.Combine(Records, name), content);
+		}
+
+		// Records of processes the tree doesn't have.
+		public void WriteGoneRecords(int count, int from = 7000)
+		{
+			for (int pid = from; pid < from + count; pid++)
+			{
+				WriteRecord($"{pid}", $"{pid} 1\n");
+			}
+		}
+
+		public Task<HookResult> MessageAsync(string to, int start = 300) => RunAsync([], Event(to), start);
+
+		// Runs the hook on the fake tree as the child of process <start>. A null stdin is held open, with nothing written
+		// to it, until the hook has exited.
+		public Task<HookResult> RunAsync(string[] arguments, string? stdin, int start = 300) => RunAsync(
+			new ProcessStartInfo(
+				"python3", ["-I", "-c", OnAFakeTree, HookIn(Checkout), Tree, $"{start}", .. arguments]),
+			stdin);
+
+		// Runs the commands, each a child of one stand-in lead on the machine's own processes, until one fails. The last
+		// `exit` keeps the shell from becoming the last command.
+		public Task<HookResult> RunAsLeadAsync(string projectFolder, params string[] commands)
+		{
+			string claude = Path.Combine(Scratch, "claude");
+			if (!File.Exists(claude))
+			{
+				File.CreateSymbolicLink(claude, "/bin/bash");
+			}
+
+			string script = string.Concat(commands.Select(command => command + " || exit\n")) + "exit 0\n";
+			ProcessStartInfo start = new(claude, ["-c", script]);
+			start.Environment["CLAUDE_PROJECT_DIR"] = projectFolder;
+			return RunAsync(start, "");
+		}
+
+		public void Dispose() => Directory.Delete(Scratch, recursive: true);
+
+		private static string HookIn(string checkout) =>
+			Path.Combine(checkout, ".claude", "hooks", "team-message.py");
+
+		private async Task<HookResult> RunAsync(ProcessStartInfo start, string? stdin)
+		{
+			start.WorkingDirectory = Scratch;
+			start.RedirectStandardInput = true;
+			start.RedirectStandardOutput = true;
+			start.RedirectStandardError = true;
+			start.Environment["HOME"] = HomeVariable;
+			start.Environment.Remove("XDG_CACHE_HOME");
+			if (CacheVariable is not null)
+			{
+				start.Environment["XDG_CACHE_HOME"] = CacheVariable;
+			}
+
+			using CancellationTokenSource limit =
+				CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+			limit.CancelAfter(Limit);
+			using Process process = Process.Start(start) ?? throw new InvalidOperationException("The hook didn't start.");
+			try
+			{
+				Task<string> output = process.StandardOutput.ReadToEndAsync(limit.Token);
+				Task<string> error = process.StandardError.ReadToEndAsync(limit.Token);
+				if (stdin is not null)
+				{
+					await WriteAndCloseAsync(process.StandardInput, stdin);
+				}
+
+				await process.WaitForExitAsync(limit.Token);
+				return new HookResult(process.ExitCode, await output, await error);
+			}
+			catch (OperationCanceledException) when (!TestContext.Current.CancellationToken.IsCancellationRequested)
+			{
+				throw new TimeoutException($"The hook hadn't exited after {Limit.TotalSeconds} seconds.");
+			}
+			finally
+			{
+				if (!process.HasExited)
+				{
+					process.Kill(entireProcessTree: true);
+				}
+			}
+		}
+
+		// The hook needn't read its stdin, so it may have exited before this is written.
+		private static async Task WriteAndCloseAsync(StreamWriter input, string text)
+		{
+			try
+			{
+				await input.WriteAsync(text);
+				input.Close();
+			}
+			catch (IOException)
+			{
+				// Its exit code and output say what it did.
+			}
+		}
+	}
 }
