@@ -1649,6 +1649,8 @@ public sealed class JobCliTests : IDisposable
 		string what, int exitCode, string printed, string refusal)
 	{
 		// Arrange
+		ArgumentNullException.ThrowIfNull(printed);
+		ArgumentNullException.ThrowIfNull(refusal);
 		byte[] config = Encoding.UTF8.GetBytes(GitHubsConfig.With(what == "no list" ? null : """[" b.md ", "a.md"]"""));
 		await GitHubsConfig.WriteAsync(
 			_folder.Path, what == "a config that isn't GitHub's" ? [.. config, (byte)' '] : config);

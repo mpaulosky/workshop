@@ -192,8 +192,9 @@ public sealed class PipelineFilesToReadTests : IDisposable
 	public async Task ListFilesToReadAsync_EntryALinkLeadsOutside_IsRefused(string what, string entry)
 	{
 		// Arrange
+		ArgumentNullException.ThrowIfNull(entry);
 		string[] entries = what == "the second entry" ? ["a.md", entry] : [entry];
-		Pipeline pipeline = await PipelineWithAsync(GitHubsConfig.With(JsonSerializer.Serialize(entries)));
+		Pipeline pipeline = await PipelineWithAsync(GitHubsConfig.Listing(entries));
 		try
 		{
 			await LeadOutsideAsync(what, entry);
@@ -250,7 +251,7 @@ public sealed class PipelineFilesToReadTests : IDisposable
 				break;
 		}
 
-		byte[] config = Encoding.UTF8.GetBytes(GitHubsConfig.With(JsonSerializer.Serialize(new[] { entry })));
+		byte[] config = Encoding.UTF8.GetBytes(GitHubsConfig.Listing(entry));
 		await GitHubsConfig.WriteAsync(_root, config);
 		Pipeline pipeline = PipelineOver(root, GitHubsConfig.Origin(config));
 
@@ -287,6 +288,9 @@ public sealed class PipelineFilesToReadTests : IDisposable
 		WorkshopConfig own = new(
 			1, 3,
 			new WorkshopLabels("workshop", "workshop:in-progress", "workshop:needs-info", "workshop:needs-human"), [], [],
+			new ReviewRouting(
+				new CodeReviewModels("haiku", "sonnet", "sonnet"), "opus", "sonnet", "haiku", new SpecRouting("opus", [])),
+			new BrowserSettings(5100, 10, ["blue"]),
 			ReadInFull: ["planted.md"]);
 		return new Pipeline(
 			new JobFolders(root), own, Substitute.For<IIssueTracker>(), Substitute.For<IPullRequests>(),
@@ -339,7 +343,7 @@ public sealed class PipelineFilesToReadTests : IDisposable
 
 	private async Task LeadOutsideAsync(string what, string entry)
 	{
-		Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows holds no such name or mode, or needs a privilege for a link.");
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows lacks such a name or mode, or the right to link.");
 		string secret = await WriteFileAsync(_outside, "a.md");
 		switch (what)
 		{
@@ -454,6 +458,12 @@ public sealed class PipelineFilesToReadTests : IDisposable
 /// A factory/config.json as GitHub's main holds it.
 internal static class GitHubsConfig
 {
+	/// The text of a valid config that lists these files.
+	public static string Listing(params string[] files)
+	{
+		return With($"[{string.Join(", ", files.Select(file => $"\"{JsonEncodedText.Encode(file)}\""))}]");
+	}
+
 	/// The text of a valid config with this JSON as its readInFull, which is left out without one.
 	public static string With(string? readInFull)
 	{
@@ -468,7 +478,15 @@ internal static class GitHubsConfig
 					"needsHuman": "workshop:needs-human"
 				},
 				"protectedPaths": [],
-				"humanPaths": []{{(readInFull is null ? "" : $",\n\t\"readInFull\": {readInFull}")}}
+				"humanPaths": [],
+				"routing": {
+					"code": { "low": "haiku", "medium": "sonnet", "high": "sonnet" },
+					"security": "opus",
+					"ux": "sonnet",
+					"ui": "haiku",
+					"spec": { "default": "opus", "overrides": [] }
+				},
+				"browser": { "portBase": 5100, "portStride": 10, "palettes": [ "blue" ] }{{(readInFull is null ? "" : $",\n\t\"readInFull\": {readInFull}")}}
 			}
 
 			""".ReplaceLineEndings("\n");
