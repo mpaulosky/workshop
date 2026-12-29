@@ -1678,7 +1678,10 @@ public sealed partial class AgentFilesTests
 				"the rule ends the step, with no exception around it");
 	}
 
-	// The approver rules on a disputed finding whether or not it's marked, and only then is a person asked.
+	// The approver rules on a disputed finding whether or not it's marked, but step 6 of /workshop sends three sorts of
+	// job elsewhere first: step 6.7 to the spec-writer for missing tests, step 6.7 to a person when a go-ahead holds and
+	// nothing is marked, and step 6.8 to a person when the push is held and nothing is marked. Step 7.1 can still ask a
+	// person before the approver on a job that didn't come for its rulings, so the files claim no complete list.
 	[Theory]
 	[InlineData("workshop-reviewer-code")]
 	[InlineData("workshop-reviewer-security")]
@@ -1688,14 +1691,60 @@ public sealed partial class AgentFilesTests
 		string path = AgentPath(name);
 
 		// Act
-		string text = Regex.Replace(File.ReadAllText(path), @"\s+", " ");
+		string raw = File.ReadAllText(path);
+		string text = Regex.Replace(raw, @"\s+", " ");
+		string[] disputed =
+		[
+			.. Blocks(Section(raw, "## Grading"))
+				.Where(block => block.Contains("it disputes such a finding in `build.md`", StringComparison.Ordinal)),
+		];
+		string step = WorkshopReviewStep();
+		string approveStep = WorkshopApproveStep();
 
 		// Assert
+		disputed.Should().ContainSingle().Which.Should().EndWith(
+			" The builder can't change the spec, so it disputes such a finding in `build.md` and the approver rules on it, "
+			+ "marked as below or not. Step 6 of `/workshop` sends the job elsewhere first in three cases. When every "
+			+ "`critical` and `warning` finding, every reviewer's, is marked `specForbidsFix` and is a missing test, the job "
+			+ "goes to the spec-writer first, unless it's a manual job, its go-ahead holds or it has no send-back for tests "
+			+ "left. When the job's go-ahead holds and no `critical` or `warning` finding is marked `specForbidsFix` or "
+			+ "`needsSpec`, a person is asked first. When the job's push is held (`held` in `gate.json`) and no `critical` "
+			+ "or `warning` finding is marked `specForbidsFix` or `needsSpec`, a person is asked first too. Step 7.1 of "
+			+ "`/workshop` can still ask a person before the approver when the job didn't come for its rulings, as for a job "
+			+ "that changes a `humanPaths` file with no go-ahead where a person reviews, or one stopped earlier with no new "
+			+ "go-ahead. Your job is to make sure they see it.");
 		text.Should()
-			.Contain(
-				"The builder can't change the spec, so it disputes such a finding in `build.md` and the approver rules on "
-				+ "it, marked as below or not: your job is to make sure they see it.")
+			.NotContain("marked as below or not: your job")
+			.And.NotContain("with three exceptions")
 			.And.NotContain("when you mark every such finding as below, a person does");
+		step.Should()
+			.Contain(
+				"When any of them has `\"specForbidsFix\": true` or `\"needsSpec\": true`, a missing test included, the job "
+				+ "goes to the approver first, so its findings are ruled on before the person is asked: take the rule "
+				+ "below for a finding the spec forbids fixing")
+			.And.Contain(
+				"With other findings only, go to step 7.3 with the reason \"go-ahead lapsed: review findings\" and the "
+				+ "findings. The `## Findings not applied` rule below doesn't apply to such a job.")
+			.And.Contain(
+				"But when `factory/jobs/<n>/build.md` has a `## Findings not applied` section, the builder disputed "
+				+ "findings: skip the rest of this step, and the approver rules on them and on every open finding. "
+				+ "8. When `gate.json` has `held`, a person reads the change before it's pushed. **The copy comes first.**")
+			.And.Contain(
+				"and its rule on the diff holds. Then `job.cs move <n> escalated --note \"protected paths: held for a "
+				+ "person\"`. Write into the question's go-ahead the commit that copy was made at");
+		approveStep.Should()
+			.Contain(
+				"For such a job the approver answers first, even when a rule below would keep it from being started: a job "
+				+ "stopped earlier and resumed without a new go-ahead, a go-ahead that lapsed or that the findings ended, or "
+				+ "`humanPaths` with no go-ahead. It answers on a job whose `gate.json` has `held` too")
+			.And.Contain(
+				"When the job was stopped earlier (`factory/jobs/<n>/job.json` has `stops`) and `job.cs go-ahead <n>` "
+				+ "doesn't print `HOLDS`, its merge needs a new go-ahead since the stop: don't spawn the approver, and go to "
+				+ "step 3 with the reason \"needs a new go-ahead since the stop\". `job.cs merge` would refuse it")
+			.And.Contain(
+				"When `factory/jobs/<n>/gate.json` lists any `humanPaths`, the Gate's line doesn't say no person reviews, and "
+				+ "no go-ahead holds, a person decides: don't spawn the approver, and go to step 3 with the reason \"changes "
+				+ "files a person decides on:\" followed by those files. With no such line kept, the stop stays.");
 	}
 
 	// A case found while building that needs a test the spec doesn't name goes back to the spec-writer, so the spec
@@ -2747,6 +2796,17 @@ public sealed partial class AgentFilesTests
 		string path = Path.Combine(RepositoryRoot.Find(), ".claude", "skills", "workshop", "SKILL.md");
 		string text = Regex.Replace(File.ReadAllText(path), @"\s+", " ");
 		return SkillText.Between(text, "### 6. Review", "### 7. Approve and merge");
+	}
+
+	// Step 7.1 of /workshop, which says when a person is asked before the approver, with its whitespace collapsed.
+	private static string WorkshopApproveStep()
+	{
+		string path = Path.Combine(RepositoryRoot.Find(), ".claude", "skills", "workshop", "SKILL.md");
+		string text = Regex.Replace(File.ReadAllText(path), @"\s+", " ");
+		return SkillText.Between(
+			text[text.IndexOf("### 7. Approve and merge", StringComparison.Ordinal)..],
+			"1. **The rulings rule.**",
+			" 2. ");
 	}
 
 	private static string AgentPath(string agent)

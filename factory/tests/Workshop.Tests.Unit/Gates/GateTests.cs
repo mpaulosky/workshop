@@ -7154,6 +7154,230 @@ public sealed class GateTests : IDisposable
 		}
 	}
 
+	// A pass in the job's worktree would hide that the same commit's checks failed in a fresh checkout.
+	[Theory]
+	[InlineData(1, false)]
+	[InlineData(3, false)]
+	[InlineData(3, true)]
+	public async Task GateJobAsync_FreshRunFailsAndTheWorktreesPasses_KeepsItsExitCodeInTheReport(
+		int exitCode, bool configAbove)
+	{
+		// Arrange
+		await RecordableRunAsync(ListHead + FastProjects);
+		FreshRunFailsWith(exitCode);
+		if (configAbove)
+		{
+			AfterTheFreshRun(() => File.WriteAllText(Path.Combine(_scratch.Path, "nuget.config"), "<configuration />"));
+		}
+
+		// Act
+		Outcome<GateRun> outcome = await MergeGateAsync(_tested.Path, push: false);
+
+		// Assert
+		outcome.Value.Should().BeEquivalentTo(new { Passed = true, Tests = 13 }, outcome.Message);
+		FreshRunExitCodeIn(await GateJsonAsync()).Should().Be(exitCode);
+		FreshRunExitCodeIn(await KeptAsync(1, "gate.json")).Should().Be(exitCode);
+	}
+
+	[Theory]
+	[InlineData("no push asked for")]
+	[InlineData("pushed")]
+	[InlineData("held for a person")]
+	public async Task GateJobAsync_FreshRunFailsAndTheWorktreesPasses_ChangesNothingButTheReport(string push)
+	{
+		// Arrange
+		await RecordableRunAsync(ListHead + FastProjects);
+		await HeldWhenAskedAsync(push);
+		FreshRunFailsWith(3);
+
+		// Act
+		Outcome<GateRun> outcome = await MergeGateAsync(_tested.Path, push: push != "no push asked for");
+
+		// Assert
+		outcome.Value.Should().BeEquivalentTo(new
+		{
+			Passed = true,
+			Failures = Array.Empty<GateFailure>(),
+			Pushed = push == "pushed",
+			Held = push == "held for a person",
+			ErrorCode = (string?)null,
+			Tests = 13,
+		});
+		Folder.ReadGate().Value.Should().BeEquivalentTo(
+			new { Passed = true, Failures = Array.Empty<GateFailure>(), Held = push == "held for a person" });
+		(await ReadRecordAsync()).Should().Be(EarlierRecord);
+		(await GateLogAsync()).Should().Be(WorktreeLog);
+		(await KeptAsync(1, "gate.log")).Should().Be(WorktreeLog);
+	}
+
+	[Theory]
+	[InlineData(2, "Gate.ChecksFailed", "factory/checks.sh exited with 2; see gate.log.")]
+	[InlineData(
+		0, "Gate.LongLine", "These added lines are over 120 columns, counting a tab as 2: src/UI/A.cs:7 (300).")]
+	public async Task GateJobAsync_FreshRunFailsAndTheJobFails_KeepsItsExitCodeAndTheJobsOwnFailures(
+		int worktreesExitCode, string code, string message)
+	{
+		// Arrange
+		await RecordableRunAsync(ListHead + FastProjects);
+		FreshRunFailsWith(3);
+		_worktreeRun = () => new CommandResult(worktreesExitCode, WorktreeLog, string.Empty);
+		if (code == "Gate.LongLine")
+		{
+			Added(new AddedLine("src/UI/A.cs", 7, new string('x', 300)));
+		}
+
+		// Act
+		Outcome<GateRun> outcome = await MergeGateAsync(_tested.Path, push: false);
+
+		// Assert
+		GateFailure[] own = [new GateFailure(code, message)];
+		outcome.Value!.Failures.Should().BeEquivalentTo(own);
+		Folder.ReadGate().Value!.Failures.Should().BeEquivalentTo(own);
+		FreshRunExitCodeIn(await GateJsonAsync()).Should().Be(3);
+		FreshRunExitCodeIn(await KeptAsync(1, "gate.json")).Should().Be(3);
+		(await GateLogAsync()).Should().Be(WorktreeLog);
+		(await KeptAsync(1, "gate.log")).Should().Be(WorktreeLog);
+	}
+
+	// The calls are the ones the checks answered, by what each ran on, so a row proves it took the path it names.
+	[Theory]
+	[InlineData("a fresh run that stands in", 0, "list, fresh")]
+	[InlineData("a fresh run that leaves no results", 0, "list, fresh, worktree")]
+	[InlineData("a nuget.config above since the fresh run", 0, "list, fresh, worktree")]
+	[InlineData("a worktree add that fails", 0, "worktree")]
+	[InlineData("a list that fails", 0, "list, worktree")]
+	[InlineData("a fresh checkout with a file missing", 0, "worktree")]
+	[InlineData("a slow test project", 0, "list, worktree")]
+	[InlineData("no --merge", 2, "worktree")]
+	[InlineData("a worktree add that fails", 2, "worktree")]
+	[InlineData("a fresh run that leaves no results", 2, "list, fresh, worktree")]
+	public async Task GateJobAsync_NoFreshRunFailed_LeavesItsExitCodeOutOfTheReport(
+		string run, int worktreesExitCode, string calls)
+	{
+		// Arrange
+		await RecordableRunAsync(ListHead + FastProjects);
+		_worktreeRun = () => new CommandResult(worktreesExitCode, WorktreeLog, string.Empty);
+		switch (run)
+		{
+			case "a fresh run that leaves no results":
+				_freshRun = _ => new CommandResult(0, FreshLog, string.Empty);
+				break;
+			case "a nuget.config above since the fresh run":
+				AfterTheFreshRun(
+					() => File.WriteAllText(Path.Combine(_scratch.Path, "nuget.config"), "<configuration />"));
+				break;
+			case "a worktree add that fails":
+				FreshCheckoutsAreMade(addExitCode: 128);
+				break;
+			case "a list that fails":
+				_list = _ => new CommandResult(1, ListHead + FastProjects, "no restore");
+				break;
+			case "a fresh checkout with a file missing":
+				_checkedOut = fresh => File.Delete(Path.Combine(fresh, TestFile));
+				break;
+			case "a slow test project":
+				_list = _ => new CommandResult(
+					0, ListHead + "slow\tdocker\ttests/AppHost.Tests/AppHost.Tests.csproj\n", string.Empty);
+				break;
+		}
+
+		// Act
+		Outcome<GateRun> outcome = await GateRecording(_tested.Path)
+			.GateJobAsync(Issue, merge: run != "no --merge", push: false, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value!.Passed.Should().Be(worktreesExitCode == 0);
+		string.Join(", ", _checkCalls.Select(call =>
+			call.StartsWith("--list ", StringComparison.Ordinal) ? "list"
+			: call.EndsWith(" " + Worktree, StringComparison.Ordinal) ? "worktree"
+			: "fresh")).Should().Be(calls);
+		(await GateJsonAsync()).Should().NotContainEquivalentOf("freshRunExitCode");
+		(await KeptAsync(1, "gate.json")).Should().NotContainEquivalentOf("freshRunExitCode");
+	}
+
+	[Fact]
+	public async Task GateJobAsync_AgainAfterAFailedFreshRun_ReusesTheChecksAndLeavesItsExitCodeOut()
+	{
+		// Arrange
+		await RecordableRunAsync(ListHead + FastProjects);
+		FreshRunFailsWith(3);
+		await MergeGateAsync(_tested.Path, push: false);
+		string first = await KeptAsync(1, "gate.json");
+		_checkCalls.Clear();
+
+		// Act
+		Outcome<GateRun> outcome = await MergeGateAsync(_tested.Path, push: false);
+
+		// Assert
+		outcome.Value.Should().BeEquivalentTo(
+			new { Passed = true, Tests = 13, ReusedFrom = (DateTimeOffset?)FixedTime.Noon });
+		_checkCalls.Should().BeEmpty();
+		(await GateJsonAsync()).Should().NotContainEquivalentOf("freshRunExitCode");
+		(await KeptAsync(2, "gate.json")).Should().NotContainEquivalentOf("freshRunExitCode");
+		(await KeptAsync(1, "gate.json")).Should().Be(first);
+		FreshRunExitCodeIn(first).Should().Be(3);
+	}
+
+	[Fact]
+	public async Task ReadGate_ReportWithoutAFreshRunExitCode_GivesTheReportWithNone()
+	{
+		// Arrange
+		await WriteAsync(
+			Path.Combine(Folder.Path, "gate.json"),
+			"""
+			{
+			  "issue": 42,
+			  "head": "c7695bfe075a996eb6059c6d2713d42fcef2bf2e",
+			  "passed": true,
+			  "at": "2026-07-01T12:00:00+00:00",
+			  "failures": [],
+			  "humanPaths": [],
+			  "protectedChanged": ["global.json"],
+			  "flakyTests": [],
+			  "uiPaths": [],
+			  "held": true,
+			  "main": "3a45be5d1c0e8f6a1b2c3d4e5f60718293a4b5c6",
+			  "merge": true,
+			  "intake": null,
+			  "checksFrom": "2026-07-01T11:00:00+00:00",
+			  "tightening": [],
+			  "noPersonReview": true,
+			  "addedFiles": ["global.json"]
+			}
+			""");
+
+		// Act
+		Outcome<GateReport> outcome = Folder.ReadGate();
+
+		// Assert
+		outcome.ErrorCode.Should().BeNull(outcome.Message);
+		outcome.Value!.Head.Should().Be("c7695bfe075a996eb6059c6d2713d42fcef2bf2e");
+		outcome.Value.Passed.Should().BeTrue();
+		outcome.Value.FreshRunExitCode.Should().BeNull();
+	}
+
+	// The checks fail in the fresh checkout, with test totals and an error the run in the job's worktree doesn't give.
+	private void FreshRunFailsWith(int exitCode)
+	{
+		_freshRun = fresh => FreshRun(fresh) with { ExitCode = exitCode, Error = "the fresh run's own error\n" };
+	}
+
+	// The number a report's own text has, or null when it has no such property.
+	private static int? FreshRunExitCodeIn(string json)
+	{
+		using JsonDocument report = JsonDocument.Parse(json);
+		return report.RootElement.TryGetProperty("freshRunExitCode", out JsonElement exitCode)
+			? exitCode.GetInt32()
+			: null;
+	}
+
+	// A file of the copy the Gate kept of a run.
+	private Task<string> KeptAsync(int run, string file)
+	{
+		return File.ReadAllTextAsync(
+			Path.Combine(Folder.GateRunsFolder, $"{run}", file), TestContext.Current.CancellationToken);
+	}
+
 	[UnsupportedOSPlatform("windows")]
 	private static void Writable(string folder, bool writable)
 	{
