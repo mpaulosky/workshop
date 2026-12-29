@@ -73,6 +73,12 @@ namespace Workshop.Gates;
 ///   The ones of <paramref name="ProtectedChanged" /> the issue doesn't name, which <c>gate.jobsMayAddFiles</c> let the
 ///   job change; left out when there are none.
 /// </param>
+/// <param name="FreshRunExitCode">
+///   The exit code of the checks that ran in a fresh checkout of the judged commit and didn't pass, whatever the run in
+///   the job's worktree then gave, which alone decides. It's a record only: it changes no verdict. Left out when no such
+///   run failed, as in a run that reused an earlier one's checks, and <see langword="null" /> in a report written before
+///   the Gate kept it.
+/// </param>
 public sealed record GateReport(
 	int Issue,
 	string Head,
@@ -91,4 +97,5 @@ public sealed record GateReport(
 	IReadOnlyList<TighteningVerdict>? Tightening = null,
 	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool NoPersonReview = false,
 	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
-	IReadOnlyList<string>? AddedFiles = null);
+	IReadOnlyList<string>? AddedFiles = null,
+	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] int? FreshRunExitCode = null);

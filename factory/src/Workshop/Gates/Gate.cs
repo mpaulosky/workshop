@@ -220,7 +220,7 @@ public sealed partial class Gate(
 		Outcome<JudgedRun> judged = await JudgeAsync(
 				folder.Worktree, baseline, job, lastChecks, folder.ReadBuildNotes(), folder.ReadSpec(), cancellationToken)
 			.ConfigureAwait(false);
-		if (judged.Value is not (GateResult result, var recordable, var configOnGitHub))
+		if (judged.Value is not (GateResult result, var recordable, var configOnGitHub, var freshRunExitCode))
 		{
 			return Outcome<GateRun>.Fail(judged.ErrorCode ?? "Gate.Unknown", judged.Message ?? string.Empty);
 		}
@@ -261,7 +261,7 @@ public sealed partial class Gate(
 		folder.WriteGate(
 			new GateReport(issue, result.Head, result.Passed, time.GetUtcNow(), result.Failures, result.HumanPaths,
 				result.ProtectedChanged, folder.ReadFlakyTests(), result.UiPaths, held, result.Main, merge, intakeId,
-				result.ChecksFrom, result.Tightening ?? [], noPersonReview, result.AddedFiles),
+				result.ChecksFrom, result.Tightening ?? [], noPersonReview, result.AddedFiles, freshRunExitCode),
 			result.Log,
 			folder.ReadChecksSummary());
 		if (merge && result.Passed)
@@ -646,8 +646,10 @@ public sealed partial class Gate(
 	// go-ahead or on none; a first read that gave no job leaves nothing to compare.
 	private sealed record PushedJob(JobFolder Folder, int Stops, bool OnGoAhead, bool WasThere, Job? First);
 
-	// What one run of the rules found, and what a record of its count needs; null when its count may not be recorded.
-	private sealed record JudgedRun(GateResult Result, RecordableRun? Recordable, string? ConfigOnGitHub);
+	// What one run of the rules found, what a record of its count needs, or null when its count may not be recorded, and
+	// the exit code of the checks that failed in the fresh checkout, or null when none did.
+	private sealed record JudgedRun(
+		GateResult Result, RecordableRun? Recordable, string? ConfigOnGitHub, int? FreshRunExitCode);
 
 	// A run in a fresh checkout whose files were the judged commit's tree before anything ran there: the id GitHub's
 	// main has for factory/checks.sh, which the main checkout's copy was before the checks started, and that tree's id.
@@ -921,14 +923,16 @@ public sealed partial class Gate(
 			? null
 			: await ReadIdAsync(worktree, $"{branch.Head}^{{tree}}", cancellationToken).ConfigureAwait(false);
 		// A count to record is the baseline's only when it's made as the baseline's is. Where the fresh checkout can't
-		// stand in, the checks run in the job's worktree and that run alone decides, with nothing to record.
+		// stand in, the checks run in the job's worktree and that run alone decides, with no count to record. Of a run
+		// that failed there only the exit code is kept, for the report: a pass in the worktree would hide it.
 		CommandResult? freshRun = tree is null
 			? null
 			: await RunInFreshCheckoutAsync(worktree, branch.Head, tree, cancellationToken).ConfigureAwait(false);
+		CommandResult? standIn = freshRun is { ExitCode: 0 } ? freshRun : null;
 		string[] checkArgs = job.Merge ? ["--merge", "--in", worktree] : ["--in", worktree];
 		CommandResult checkRun = reused is not null
 			? new CommandResult(0, reused.Log, string.Empty)
-			: freshRun ?? await checks.RunAsync(checkArgs, cancellationToken).ConfigureAwait(false);
+			: standIn ?? await checks.RunAsync(checkArgs, cancellationToken).ConfigureAwait(false);
 		// One planted while the checks ran was read by them, so the run can't be judged.
 		if (await FindBuildFilesAboveAsync(worktree, branch.MergeBase, main.RootBlobs, cancellationToken)
 				.ConfigureAwait(false) is { Count: > 0 } after)
@@ -973,10 +977,11 @@ public sealed partial class Gate(
 			new GateResult(
 				branch.Head, failures, log, tests, forPerson, protectedChanged, seen, main.Commit, reused?.At, tightening,
 				added.Length > 0 ? added : null),
-			freshRun is not null && mainsChecks is not null && tree is not null
+			standIn is not null && mainsChecks is not null && tree is not null
 				? new RecordableRun(mainsChecks, tree)
 				: null,
-			configOnGitHub));
+			configOnGitHub,
+			freshRun is { ExitCode: not 0 } ? freshRun.ExitCode : null));
 	}
 
 	// Whether a path that only stands for a protected or human one counts as it: on a Workshop job, where either config
@@ -1227,8 +1232,9 @@ public sealed partial class Gate(
 	}
 
 	// Runs the merge gate's checks in a fresh checkout of the judged commit, where no file git ignores in the job's
-	// worktree can steer the build or change which tests run. The passing run, with its results in the worktree, or null
-	// when it can't stand in for the run there: nothing about the fresh checkout judges the job.
+	// worktree can steer the build or change which tests run. The passing run, with its results in the worktree; the
+	// failed run, which brings none; or null when a passing run can't stand in for the run there, or none was made.
+	// Only a passing run judges the job.
 	private async Task<CommandResult?> RunInFreshCheckoutAsync(
 		string worktree, string head, string tree, CancellationToken cancellationToken)
 	{
@@ -1265,14 +1271,19 @@ public sealed partial class Gate(
 		}
 
 		CommandResult run = await checks.RunAsync(["--merge", "--in", fresh], cancellationToken).ConfigureAwait(false);
+		if (run.ExitCode != 0)
+		{
+			return Outcome<CommandResult>.Ok(run); // A nuget.config above changes nothing: it can't stand in anyway.
+		}
+
 		if (FindNuGetConfigsAbove(fresh) is { Count: > 0 } after)
 		{
 			return NuGetConfigsAbove<CommandResult>(after);
 		}
 
-		return run.ExitCode == 0 && TryPutResults(fresh, worktree)
+		return TryPutResults(fresh, worktree)
 			? Outcome<CommandResult>.Ok(run)
-			: Outcome<CommandResult>.Fail("Gate.ChecksFailed", "The fresh checkout gave no passing run to judge.");
+			: Outcome<CommandResult>.Fail("Gate.ChecksFailed", "The fresh checkout's results couldn't be brought over.");
 	}
 
 	/// <summary>The moments of bringing a fresh checkout's results over that a test can act at.</summary>
