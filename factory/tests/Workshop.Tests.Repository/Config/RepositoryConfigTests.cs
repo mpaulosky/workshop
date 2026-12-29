@@ -8,6 +8,7 @@
 // =============================================
 
 using System.Diagnostics;
+using System.Text;
 using System.Text.Json;
 
 using Workshop.Config;
@@ -773,6 +774,16 @@ public sealed class RepositoryConfigTests
 	private const string TeammateSender =
 		"SendMessage to \"job-6\" from a teammate refused: only the lead messages a job. " + TeamGeneralReason;
 
+	// The boot id every fake tree holds, unless a row says otherwise, and the one of another boot.
+	private const string BootId = "3f2b8c1e-9d47-4a60-b5e2-7c1d0f9a8b36";
+	private const string OtherBootId = "a81c5d02-6e3f-4b97-8c14-e05b2f7d9a63";
+
+	// Why --record made no record.
+	private const string NoHome = "The lead isn't recorded: HOME is blank or isn't a full path.\n";
+	private const string NoStartTime =
+		"The lead isn't recorded: the start time of process 200 can't be read.\n";
+	private const string NoBootId = "The lead isn't recorded: the machine's boot id can't be read.\n";
+
 	// The bug: a Claude counted as the lead for carrying neither of two flags, so a release that renames them would
 	// let a teammate message another job's.
 	[Theory]
@@ -798,18 +809,21 @@ public sealed class RepositoryConfigTests
 				break;
 			case "another live Claude's record":
 				hook.AddProcess(400, 1, 12345, "claude");
-				hook.WriteRecord("400", "400 12345\n");
+				hook.WriteRecord("400", $"400 12345 {BootId}\n");
 				break;
 			case "a recorded lead above it":
 				hook.AddProcess(100, 1, 5000, "claude");
 				hook.AddProcess(200, 100, 12345, "claude");
-				hook.WriteRecord("100", "100 5000\n");
+				hook.WriteRecord("100", $"100 5000 {BootId}\n");
 				break;
 			case "a blank HOME":
+				string below = Path.Combine(hook.Scratch, ".cache", "workshop-team-leads", "sample-repo");
+				Directory.CreateDirectory(below); // the hook runs in Scratch, so a blank home may lead here
+				TeamMessageHook.WriteText(Path.Combine(below, "200"), $"200 12345 {BootId}\n");
 				hook.HomeVariable = "";
 				break;
 			case "a relative HOME":
-				hook.WriteRecord("200", "200 12345\n");
+				hook.WriteRecord("200", $"200 12345 {BootId}\n");
 				hook.HomeVariable = "home"; // the hook runs in the folder above it, so the name leads to the record
 				break;
 		}
@@ -822,6 +836,7 @@ public sealed class RepositoryConfigTests
 	}
 
 	[Theory]
+	[InlineData("a record that can't be opened")]
 	[InlineData("a folder")]
 	[InlineData("an empty file")]
 	[InlineData("whitespace only")]
@@ -831,35 +846,61 @@ public sealed class RepositoryConfigTests
 	[InlineData("a second line")]
 	[InlineData("a link to a valid record")]
 	[InlineData("a named pipe")]
+	[InlineData("a named pipe whose writer has put a valid record in it")]
 	[InlineData("a start time that begins the process's")]
 	[InlineData("a start time the process's begins")]
 	[InlineData("a reused process id")]
 	[InlineData("another process id inside")]
-	[InlineData("the process's stat missing")]
-	[InlineData("the process's stat malformed")]
-	[InlineData("the process's stat missing and an empty record")]
-	public async Task TeamMessageHook_RecordThatDoesNotCount_RefusesAMessageToAJob(string row)
+	[InlineData("stat: missing")]
+	[InlineData("stat: missing", "")]
+	[InlineData("stat: cut off")]
+	[InlineData("stat: no closing bracket")]
+	[InlineData("stat: a start that isn't digits", "200 12x45 " + BootId + "\n")]
+	[InlineData("another boot id")]
+	[InlineData("a boot id without its last character")]
+	[InlineData("a boot id with one more character")]
+	[InlineData("a boot id in upper case")]
+	[InlineData("no boot id")]
+	[InlineData("boot id: missing")]
+	[InlineData("boot id: empty")]
+	[InlineData("boot id: whitespace only")]
+	[InlineData("boot id: two lines")]
+	[InlineData("boot id: a space inside")]
+	[InlineData("boot id: a folder")]
+	[InlineData("boot id: missing", "200 12345\n")]
+	[InlineData("boot id: empty", "200 12345 \n")]
+	public async Task TeamMessageHook_RecordThatDoesNotCount_RefusesAMessageToAJob(string row, string? recorded = null)
 	{
 		// Arrange
+		ArgumentNullException.ThrowIfNull(row);
 		using TeamMessageHook hook = new();
 		hook.AddClaude(200, 12345, "claude");
 		string record = Path.Combine(hook.Records, "200");
-		string content = row switch
+		const string Valid = "200 12345 " + BootId + "\n";
+		hook.WriteRecord("200", recorded ?? row switch
 		{
-			"an empty file" or "the process's stat missing and an empty record" => "",
+			"an empty file" => "",
 			"whitespace only" => " \n",
-			"text that isn't numbers" => "lead now\n",
-			"no start time" => "200\n",
-			"a second line" => "200 12345\n200 12345\n",
-			"a start time that begins the process's" => "200 1234\n",
-			"a start time the process's begins" => "200 123456\n",
-			"a reused process id" => "200 99999\n",
-			"another process id inside" => "400 12345\n",
-			_ => "200 12345\n",
-		};
-		hook.WriteRecord("200", content);
+			"text that isn't numbers" => "lead now today\n",
+			"no start time" => $"200 {BootId}\n",
+			"a second line" => Valid + Valid,
+			"a start time that begins the process's" => $"200 1234 {BootId}\n",
+			"a start time the process's begins" => $"200 123456 {BootId}\n",
+			"a reused process id" => $"200 99999 {BootId}\n",
+			"another process id inside" => $"400 12345 {BootId}\n",
+			"another boot id" => $"200 12345 {OtherBootId}\n",
+			"a boot id without its last character" => $"200 12345 {BootId[..^1]}\n",
+			"a boot id with one more character" => $"200 12345 {BootId}0\n",
+			"a boot id in upper case" => $"200 12345 {BootId.ToUpperInvariant()}\n",
+			"no boot id" => "200 12345\n",
+			_ => Valid,
+		});
+		FileStream? writer = null;
 		switch (row)
 		{
+			case "a record that can't be opened":
+				TeamMessageHook.DenyOpening(record);
+				break;
 			case "a folder":
 				File.Delete(record);
 				Directory.CreateDirectory(record);
@@ -873,24 +914,25 @@ public sealed class RepositoryConfigTests
 				File.CreateSymbolicLink(record, target);
 				break;
 			case "a named pipe":
-				File.Delete(record);
-				using (Process mkfifo = Process.Start("mkfifo", [record]))
-				{
-					await mkfifo.WaitForExitAsync(TestContext.Current.CancellationToken);
-					mkfifo.ExitCode.Should().Be(0, "mkfifo makes the named pipe");
-				}
-
+				await TeamMessageHook.MakePipeAsync(record);
 				break;
-			case "the process's stat missing" or "the process's stat missing and an empty record":
-				File.Delete(hook.StatOf(200));
+			case "a named pipe whose writer has put a valid record in it":
+				await TeamMessageHook.MakePipeAsync(record);
+				// Opened for reading and writing, so it waits for no other end.
+				writer = new FileStream(record, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite, 0);
+				await writer.WriteAsync(Encoding.ASCII.GetBytes(Valid), TestContext.Current.CancellationToken);
 				break;
-			case "the process's stat malformed":
-				hook.WriteMalformedStat(200);
+			default:
+				hook.BreakProcessTree(200, row);
 				break;
 		}
 
 		// Act
-		HookResult result = await hook.MessageAsync("job-6");
+		HookResult result;
+		await using (writer)
+		{
+			result = await hook.MessageAsync("job-6");
+		}
 
 		// Assert
 		result.Should().Be(new HookResult(2, "", UnrecordedSender));
@@ -906,7 +948,7 @@ public sealed class RepositoryConfigTests
 		// Arrange
 		using TeamMessageHook hook = new();
 		hook.AddClaude(200, 12345, ["claude", .. flag]);
-		hook.WriteRecord("200", "200 12345\n");
+		hook.WriteRecord("200", $"200 12345 {BootId}\n");
 
 		// Act
 		HookResult result = await hook.MessageAsync("job-6");
@@ -920,6 +962,8 @@ public sealed class RepositoryConfigTests
 	[InlineData("the folder is there")]
 	[InlineData("recorded twice")]
 	[InlineData("an earlier record with another start time")]
+	[InlineData("an earlier record with another boot id")]
+	[InlineData("an earlier record without a boot id")]
 	[InlineData("a link at the record's name")]
 	[InlineData("a program name with spaces and brackets")]
 	[InlineData("XDG_CACHE_HOME set elsewhere")]
@@ -939,7 +983,13 @@ public sealed class RepositoryConfigTests
 				Directory.CreateDirectory(hook.Records);
 				break;
 			case "an earlier record with another start time":
-				hook.WriteRecord("200", "200 99999\n");
+				hook.WriteRecord("200", $"200 99999 {BootId}\n");
+				break;
+			case "an earlier record with another boot id":
+				hook.WriteRecord("200", $"200 12345 {OtherBootId}\n");
+				break;
+			case "an earlier record without a boot id":
+				hook.WriteRecord("200", "200 12345\n");
 				break;
 			case "a link at the record's name":
 				TeamMessageHook.WriteText(elsewhere, "kept\n");
@@ -978,7 +1028,7 @@ public sealed class RepositoryConfigTests
 		string record = Path.Combine(hook.Scratch, "home", ".cache", "workshop-team-leads", "sample-repo", "200");
 		TeamMessageHook.EntriesOf(hook.Records).Should().Equal("200");
 		new FileInfo(record).LinkTarget.Should().BeNull("the record is a plain file, never a link");
-		TeamMessageHook.TextOf(record).Should().Be("200 12345\n");
+		TeamMessageHook.TextOf(record).Should().Be("200 12345 3f2b8c1e-9d47-4a60-b5e2-7c1d0f9a8b36\n");
 		foreach (string folder in made)
 		{
 			ModeOf(folder).Should().Be(
@@ -1000,71 +1050,52 @@ public sealed class RepositoryConfigTests
 	[InlineData("one gone record")]
 	[InlineData("several gone records")]
 	[InlineData("a reused process id's record")]
-	[InlineData("a file named notes")]
-	[InlineData("a folder named by a gone process id")]
-	[InlineData("a live process whose stat is missing")]
-	[InlineData("a live process whose stat is malformed")]
+	[InlineData("a live process's record of another boot")]
+	[InlineData("a live process's record with the boot id cut short")]
+	[InlineData("a live process's record without a boot id")]
+	[InlineData("a record of another boot and stat: missing")]
+	[InlineData("a file named notes", "notes")]
+	[InlineData("names that hold a gone process id", "7000.bak", "x7000")]
+	[InlineData("a name that isn't UTF-8")]
+	[InlineData("a folder named by a gone process id", "6000")]
+	[InlineData("stat: missing", "600")]
+	[InlineData("stat: cut off", "600")]
+	[InlineData("stat: no closing bracket", "600")]
+	[InlineData("stat: a start that isn't digits", "600")]
+	[InlineData("odd: an empty file")]
+	[InlineData("odd: bytes that aren't UTF-8")]
+	[InlineData("odd: a record that can't be opened")]
+	[InlineData("odd: a named pipe")]
+	[InlineData("a record that vanishes before it's read")]
+	[InlineData("a record that vanishes before it's removed")]
 	[InlineData("a dangling link named by a gone process id")]
+	[InlineData("a folder that can't be listed", "7000")]
 	[InlineData("2000 gone records and both at once")]
-	public async Task TeamMessageHook_TwoLeadsRecord_BothPassAndRecordsOfGoneProcessesGo(string row)
+	public async Task TeamMessageHook_TwoLeadsRecord_BothPassAndRecordsOfGoneProcessesGo(
+		string row, params string[] kept)
 	{
 		// Arrange
+		ArgumentNullException.ThrowIfNull(row);
 		using TeamMessageHook hook = new();
 		hook.AddClaude(200, 12345, "claude");
 		hook.AddProcess(400, 1, 23456, "claude");
 		hook.AddProcess(500, 400, 23499, "/bin/sh", "-c", "the hook");
-		string odd = Path.Combine(hook.Records, "6000");
-		string[] kept = [];
-		switch (row)
+		await AddOtherEntriesAsync(hook, row);
+		Vanishing? vanishing = row switch
 		{
-			case "one gone record":
-				hook.WriteGoneRecords(1);
-				break;
-			case "several gone records":
-				hook.WriteGoneRecords(20);
-				break;
-			case "a reused process id's record":
-				hook.AddProcess(600, 1, 888, "/usr/bin/tmux");
-				hook.WriteRecord("600", "600 777\n");
-				break;
-			case "a file named notes":
-				hook.WriteRecord("notes", "mine\n");
-				kept = ["notes"];
-				break;
-			// The odd entry is made in the middle, so gone records come after it whichever way the folder is listed.
-			case "a folder named by a gone process id":
-				hook.WriteGoneRecords(10);
-				Directory.CreateDirectory(odd);
-				TeamMessageHook.WriteText(Path.Combine(odd, "inside"), "mine\n");
-				hook.WriteGoneRecords(10, 8000);
-				kept = ["6000"];
-				break;
-			case "a dangling link named by a gone process id":
-				hook.WriteGoneRecords(10);
-				File.CreateSymbolicLink(odd, Path.Combine(hook.Scratch, "nowhere"));
-				hook.WriteGoneRecords(10, 8000);
-				break;
-			case "a live process whose stat is missing" or "a live process whose stat is malformed":
-				hook.AddProcess(600, 1, 777, "claude");
-				hook.WriteRecord("600", "600 777\n");
-				kept = ["600"];
-				if (row == "a live process whose stat is missing")
-				{
-					File.Delete(hook.StatOf(600));
-				}
-				else
-				{
-					hook.WriteMalformedStat(600);
-				}
-
-				break;
-			case "2000 gone records and both at once":
-				hook.WriteGoneRecords(2000);
-				break;
+			"a record that vanishes before it's read" => new("listdir", "600"),
+			"a record that vanishes before it's removed" => new("unlink", "6000"),
+			_ => null,
+		};
+		Dictionary<string, string> before = kept.Where(name => name != "6000")
+			.ToDictionary(name => name, name => TeamMessageHook.TextOf(Path.Combine(hook.Records, name)));
+		if (row == "a folder that can't be listed")
+		{
+			hook.DenyListingTheRecords();
 		}
 
 		// Act
-		Task<HookResult> firstRun = hook.RunAsync(["--record"], "", 300);
+		Task<HookResult> firstRun = hook.RunAsync(["--record"], "", 300, vanishing);
 		if (row != "2000 gone records and both at once")
 		{
 			await firstRun;
@@ -1072,40 +1103,149 @@ public sealed class RepositoryConfigTests
 
 		HookResult second = await hook.RunAsync(["--record"], "", 500);
 		HookResult first = await firstRun;
-		string[] entries = [.. TeamMessageHook.EntriesOf(hook.Records)
-			.Where(entry => entry != "6000" || row != "a dangling link named by a gone process id")];
 		HookResult firstMessage = await hook.MessageAsync("job-6", 300);
 		HookResult secondMessage = await hook.MessageAsync("job-6", 500);
 
 		// Assert
 		first.Should().Be(new HookResult(0, "RECORDED 200\n", ""));
 		second.Should().Be(new HookResult(0, "RECORDED 400\n", ""));
-		entries.Should().BeEquivalentTo(["200", "400", .. kept]);
 		firstMessage.Should().Be(new HookResult(0, "", ""));
 		secondMessage.Should().Be(new HookResult(0, "", ""));
+		hook.AllowListingTheRecords();
+		hook.TakeNameThatIsNotUtf8().Should().Be(row == "a name that isn't UTF-8", "a name that is no process id stays");
+		File.Exists(hook.VanishedMark).Should().Be(vanishing is not null, "the hook makes the call the row wraps");
+		string[] leftOpen = row.StartsWith("odd: ", StringComparison.Ordinal) ? ["600", "6000"]
+			: row == "a dangling link named by a gone process id" ? ["6000"] : [];
+		TeamMessageHook.EntriesOf(hook.Records).Except(leftOpen).Should().BeEquivalentTo(["200", "400", .. kept]);
+		foreach ((string name, string text) in before)
+		{
+			TeamMessageHook.TextOf(Path.Combine(hook.Records, name)).Should().Be(text);
+		}
+
 		if (row == "a folder named by a gone process id")
 		{
-			TeamMessageHook.TextOf(Path.Combine(odd, "inside")).Should().Be("mine\n");
+			TeamMessageHook.TextOf(Path.Combine(hook.Records, "6000", "inside")).Should().Be("mine\n");
 		}
-		else if (kept.Length > 0)
+	}
+
+	// What a row has in the records folder beside the two leads' own records. Process 600 is live, and 6000 to 9999 are
+	// gone.
+	private static async Task AddOtherEntriesAsync(TeamMessageHook hook, string row)
+	{
+		string gone = Path.Combine(hook.Records, "6000");
+		string live = Path.Combine(hook.Records, "600");
+		hook.AddProcess(600, 1, 777, "claude");
+		switch (row)
 		{
-			TeamMessageHook.TextOf(Path.Combine(hook.Records, kept[0])).Should().Be(
-				kept[0] == "notes" ? "mine\n" : "600 777\n");
+			case "nothing":
+				return;
+			case "one gone record" or "a folder that can't be listed":
+				hook.WriteGoneRecords(1);
+				return;
+			case "2000 gone records and both at once":
+				hook.WriteGoneRecords(2000);
+				return;
+			case "a reused process id's record":
+				hook.WriteRecord("600", $"600 778 {BootId}\n");
+				return;
+			case "a live process's record of another boot":
+				hook.WriteRecord("600", $"600 777 {OtherBootId}\n");
+				return;
+			case "a live process's record with the boot id cut short":
+				hook.WriteRecord("600", $"600 777 {BootId[..^1]}\n");
+				return;
+			case "a live process's record without a boot id":
+				hook.WriteRecord("600", "600 777\n");
+				return;
+			case "a record of another boot and stat: missing":
+				hook.WriteRecord("600", $"600 777 {OtherBootId}\n");
+				File.Delete(hook.StatOf(600));
+				return;
+			case "a file named notes":
+				hook.WriteRecord("notes", "mine\n");
+				return;
+			case "names that hold a gone process id":
+				hook.WriteRecord("7000.bak", $"7000 1 {BootId}\n");
+				hook.WriteRecord("x7000", $"7000 1 {BootId}\n");
+				return;
 		}
+
+		if (row.StartsWith("stat: ", StringComparison.Ordinal))
+		{
+			hook.WriteRecord("600", $"600 777 {BootId}\n");
+			hook.BreakProcessTree(600, row);
+			return;
+		}
+
+		// The odd entries are made in the middle, so gone records come after them whichever way the folder is listed.
+		hook.WriteGoneRecords(10);
+		switch (row)
+		{
+			case "a name that isn't UTF-8":
+				hook.MakeNameThatIsNotUtf8();
+				break;
+			case "a folder named by a gone process id":
+				Directory.CreateDirectory(gone);
+				TeamMessageHook.WriteText(Path.Combine(gone, "inside"), "mine\n");
+				break;
+			case "a dangling link named by a gone process id":
+				File.CreateSymbolicLink(gone, Path.Combine(hook.Scratch, "nowhere"));
+				break;
+			case "a record that vanishes before it's read":
+				hook.WriteRecord("600", $"600 778 {BootId}\n");
+				break;
+			case "a record that vanishes before it's removed":
+				hook.WriteRecord("6000", $"6000 1 {BootId}\n");
+				break;
+			case "odd: an empty file":
+				hook.WriteRecord("600", "");
+				hook.WriteRecord("6000", "");
+				break;
+			case "odd: bytes that aren't UTF-8":
+				await File.WriteAllBytesAsync(live, [0xff, 0xfe, 0xc3], TestContext.Current.CancellationToken);
+				await File.WriteAllBytesAsync(gone, [0xff, 0xfe, 0xc3], TestContext.Current.CancellationToken);
+				break;
+			case "odd: a record that can't be opened":
+				hook.WriteRecord("600", $"600 777 {BootId}\n");
+				hook.WriteRecord("6000", $"6000 1 {BootId}\n");
+				TeamMessageHook.DenyOpening(live);
+				TeamMessageHook.DenyOpening(gone);
+				break;
+			case "odd: a named pipe":
+				await TeamMessageHook.MakePipeAsync(live);
+				await TeamMessageHook.MakePipeAsync(gone);
+				break;
+		}
+
+		hook.WriteGoneRecords(10, 8000);
 	}
 
 	[Theory]
 	[InlineData("a Claude with --agent-name")]
 	[InlineData("a Claude with --parent-session-id")]
 	[InlineData("no Claude up to the top of the tree")]
-	[InlineData("the process's stat missing")]
-	[InlineData("the process's stat malformed")]
-	[InlineData("a plain file in the place of .cache")]
-	[InlineData("a blank HOME")]
-	[InlineData("a relative HOME")]
-	public async Task TeamMessageHook_RecordThatCannotBeMade_ExitsOneAndLeavesTheRecordsAsTheyWere(string row)
+	[InlineData("a plain file in the place of .cache", null, false)]
+	[InlineData("a blank HOME", NoHome)]
+	[InlineData("a relative HOME", NoHome)]
+	[InlineData("stat: missing", NoStartTime)]
+	[InlineData("stat: cut off", NoStartTime)]
+	[InlineData("stat: no closing bracket", NoStartTime)]
+	[InlineData("stat: a start that isn't digits", NoStartTime)]
+	[InlineData("boot id: missing", NoBootId)]
+	[InlineData("boot id: empty", NoBootId)]
+	[InlineData("boot id: whitespace only", NoBootId)]
+	[InlineData("boot id: two lines", NoBootId)]
+	[InlineData("boot id: a space inside", NoBootId)]
+	[InlineData("boot id: a folder", NoBootId)]
+	[InlineData("a Claude with --agent-name", null, false)]
+	[InlineData("no Claude up to the top of the tree", null, false)]
+	[InlineData("stat: missing", NoStartTime, false)]
+	[InlineData("boot id: missing", NoBootId, false)]
+	public async Task TeamMessageHook_RecordThatCannotBeMade_ExitsOneAndLeavesTheRecordsAsTheyWere(
+		string row, string? reason = null, bool withRecords = true)
 	{
 		// Arrange
+		ArgumentNullException.ThrowIfNull(row);
 		using TeamMessageHook hook = new();
 		string[] arguments = row switch
 		{
@@ -1115,30 +1255,38 @@ public sealed class RepositoryConfigTests
 			_ => ["claude"],
 		};
 		hook.AddClaude(200, 12345, arguments);
-		string cache = Path.Combine(hook.Scratch, "home", ".cache");
-		bool folderCanExist = row != "a plain file in the place of .cache";
-		if (folderCanExist)
+		Dictionary<string, string> records = [];
+		if (withRecords)
 		{
-			hook.WriteRecord("7000", "7000 1\n");
-		}
-		else
-		{
-			TeamMessageHook.WriteText(cache, "mine\n");
+			records["7000"] = $"7000 1 {BootId}\n";
 		}
 
+		if (withRecords && row.StartsWith("boot id: ", StringComparison.Ordinal))
+		{
+			hook.AddProcess(600, 1, 777, "claude");
+			records["600"] = $"600 777 {OtherBootId}\n";
+		}
+
+		foreach ((string name, string text) in records)
+		{
+			hook.WriteRecord(name, text);
+		}
+
+		string home = Path.Combine(hook.Scratch, "home");
+		string cache = Path.Combine(home, ".cache");
 		switch (row)
 		{
-			case "the process's stat missing":
-				File.Delete(hook.StatOf(200));
-				break;
-			case "the process's stat malformed":
-				hook.WriteMalformedStat(200);
+			case "a plain file in the place of .cache":
+				TeamMessageHook.WriteText(cache, "mine\n");
 				break;
 			case "a blank HOME":
 				hook.HomeVariable = "";
 				break;
 			case "a relative HOME":
 				hook.HomeVariable = "home";
+				break;
+			default:
+				hook.BreakProcessTree(200, row);
 				break;
 		}
 
@@ -1147,14 +1295,24 @@ public sealed class RepositoryConfigTests
 
 		// Assert
 		ShouldHaveFailedWithAReason(result);
-		if (folderCanExist)
+		if (reason is not null)
 		{
-			TeamMessageHook.EntriesOf(hook.Records).Should().Equal("7000");
-			TeamMessageHook.TextOf(Path.Combine(hook.Records, "7000")).Should().Be("7000 1\n");
+			result.StandardError.Should().Be(reason);
 		}
-		else
+
+		TeamMessageHook.EntriesOf(hook.Records).Should().BeEquivalentTo(records.Keys);
+		foreach ((string name, string text) in records)
+		{
+			TeamMessageHook.TextOf(Path.Combine(hook.Records, name)).Should().Be(text);
+		}
+
+		if (row == "a plain file in the place of .cache")
 		{
 			TeamMessageHook.TextOf(cache).Should().Be("mine\n");
+		}
+		else if (!withRecords)
+		{
+			TeamMessageHook.EntriesOf(home).Should().BeEmpty("a refusal makes no folder");
 		}
 	}
 
@@ -1164,7 +1322,7 @@ public sealed class RepositoryConfigTests
 		// Arrange
 		using TeamMessageHook hook = new();
 		hook.AddClaude(200, 12345, "claude");
-		hook.WriteRecord("7000", "7000 1\n");
+		hook.WriteRecord("7000", $"7000 1 {BootId}\n");
 		string inTheWay = Path.Combine(hook.Records, "200");
 		Directory.CreateDirectory(inTheWay);
 		TeamMessageHook.WriteText(Path.Combine(inTheWay, "inside"), "mine\n");
@@ -1175,7 +1333,7 @@ public sealed class RepositoryConfigTests
 		// Assert
 		ShouldHaveFailedWithAReason(result);
 		TeamMessageHook.EntriesOf(hook.Records).Should().Equal("200", "7000");
-		TeamMessageHook.TextOf(Path.Combine(hook.Records, "7000")).Should().Be("7000 1\n");
+		TeamMessageHook.TextOf(Path.Combine(hook.Records, "7000")).Should().Be($"7000 1 {BootId}\n");
 		TeamMessageHook.TextOf(Path.Combine(inTheWay, "inside")).Should().Be("mine\n");
 	}
 
@@ -1309,7 +1467,11 @@ public sealed class RepositoryConfigTests
 		// Assert
 		text.Should().Contain(
 				"The lead is recognised by its own record: for a message to a `job-<n>` whose input names no agent, the "
-				+ "nearest Claude above the hook must match a record by its process id and its start time from `/proc`.")
+				+ "nearest Claude above the hook must match a record by its process id, its start time from `/proc` and "
+				+ "the machine's current boot id from `/proc/sys/kernel/random/boot_id`.")
+			.And.Contain(
+				"A record is one line, `<process id> <start time> <boot id>`, so one from before a restart doesn't "
+				+ "count, and the next recording removes it.")
 			.And.Contain(
 				"The flags `--agent-name` and `--parent-session-id` stay as a second refusal, so a release that renames "
 				+ "them doesn't make a teammate the lead.")
@@ -1318,7 +1480,9 @@ public sealed class RepositoryConfigTests
 				+ "outside the sandbox could record itself.")
 			.And.NotContain("brings the gap back")
 			.And.NotContain("One thing is left of the gap")
-			.And.NotContain("the walk stops there and the message runs, whatever runs above it");
+			.And.NotContain("the walk stops there and the message runs, whatever runs above it")
+			.And.NotContain("must match a record by its process id and its start time from `/proc`.")
+			.And.NotContain("<process id> <start time>`");
 	}
 
 	private static void ShouldHaveFailedWithAReason(HookResult result)
@@ -1336,6 +1500,10 @@ public sealed class RepositoryConfigTests
 
 	private sealed record HookResult(int ExitCode, string StandardOutput, string StandardError);
 
+	// A record another lead's cleanup removes while this one runs: right after the hook lists the folder (listdir), or
+	// right before it removes that file (unlink).
+	private sealed record Vanishing(string Call, string Name);
+
 	// The real message hook, copied into a checkout named sample-repo, with a home folder of its own and a fake process
 	// tree laid out as /proc has it. Process 300 is the shell that runs the hook, as Claude Code runs one.
 	private sealed class TeamMessageHook : IDisposable
@@ -1343,6 +1511,7 @@ public sealed class RepositoryConfigTests
 		// Loads the hook as a module and sets its tree, since it takes that from nothing a caller could set.
 		private const string OnAFakeTree = """
 			import importlib.util
+			import os
 			import sys
 
 			sys.dont_write_bytecode = True
@@ -1350,7 +1519,30 @@ public sealed class RepositoryConfigTests
 			hook = importlib.util.module_from_spec(spec)
 			spec.loader.exec_module(hook)
 			hook.ROOT, hook.START = sys.argv[2], int(sys.argv[3])
-			sys.argv = [sys.argv[1], *sys.argv[4:]]
+			call, vanishing, mark = sys.argv[4:7]
+			sys.argv = [sys.argv[1], *sys.argv[7:]]
+			if call:
+			    listdir, unlink = os.listdir, os.unlink
+
+			    def vanish():
+			        unlink(vanishing)
+			        open(mark, "x").close()
+
+			    def listdir_then_vanish(folder):
+			        names = listdir(folder)
+			        if folder == os.path.dirname(vanishing):
+			            vanish()
+			        return names
+
+			    def vanish_then_unlink(path):
+			        if path == vanishing:
+			            vanish()
+			        unlink(path)
+
+			    if call == "listdir":
+			        os.listdir = listdir_then_vanish
+			    else:
+			        os.unlink = vanish_then_unlink
 			sys.exit(hook.main())
 			""";
 
@@ -1364,6 +1556,8 @@ public sealed class RepositoryConfigTests
 			Directory.CreateDirectory(HomeVariable);
 			Directory.CreateDirectory(Path.Combine(Checkout, ".claude", "hooks"));
 			File.Copy(Path.Combine(RepositoryRoot.Find(), ".claude", "hooks", "team-message.py"), HookIn(Checkout));
+			Directory.CreateDirectory(Path.GetDirectoryName(BootIdFile)!);
+			WriteText(BootIdFile, BootId + "\n");
 		}
 
 		public string Scratch { get; }
@@ -1385,7 +1579,12 @@ public sealed class RepositoryConfigTests
 
 		public string Records => Path.Combine(Scratch, "home", ".cache", "workshop-team-leads", "sample-repo");
 
+		// There once a record vanished as a row asked for.
+		public string VanishedMark => Path.Combine(Scratch, "vanished");
+
 		private string Tree => Path.Combine(Scratch, "proc");
+
+		private string BootIdFile => Path.Combine(Tree, "sys", "kernel", "random", "boot_id");
 
 		public static string Event(string to, string more = "") =>
 			$$$"""
@@ -1401,6 +1600,22 @@ public sealed class RepositoryConfigTests
 		public static string TextOf(string file) => File.ReadAllText(file);
 
 		public static void WriteText(string file, string text) => File.WriteAllText(file, text);
+
+		// Puts a named pipe at a path, in the place of any file there.
+		public static async Task MakePipeAsync(string path)
+		{
+			File.Delete(path);
+			using Process mkfifo = Process.Start("mkfifo", [path]);
+			await mkfifo.WaitForExitAsync(TestContext.Current.CancellationToken);
+			mkfifo.ExitCode.Should().Be(0, "mkfifo makes the named pipe");
+		}
+
+		// Gives a file mode 0000, and skips the test for a user the mode doesn't stop, such as root.
+		public static void DenyOpening(string file)
+		{
+			SetMode(file, UnixFileMode.None);
+			Assert.SkipWhen(Opens(() => File.OpenRead(file).Dispose()), "A file's mode doesn't stop this user.");
+		}
 
 		// The command the workshop skill gives the lead, for the checkout at a path, run by a shell of its own as the Bash
 		// tool runs it: that shell stands between the lead and the hook, since the `exit` keeps it from becoming the hook.
@@ -1441,6 +1656,28 @@ public sealed class RepositoryConfigTests
 			AddProcess(300, pid, start + 7, "/bin/sh", "-c", "the hook");
 		}
 
+		// Mode 0300: files can be made and removed there, and not listed.
+		public void DenyListingTheRecords()
+		{
+			SetMode(Records, UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+			Assert.SkipWhen(Opens(() => EntriesOf(Records)), "A folder's mode doesn't stop this user.");
+		}
+
+		public void AllowListingTheRecords()
+		{
+			if (Directory.Exists(Records))
+			{
+				SetMode(Records, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+			}
+		}
+
+		// .NET can neither make nor remove a name that isn't UTF-8, so bash does both.
+		public void MakeNameThatIsNotUtf8() => Assert.SkipUnless(
+			RunBash("printf x >\"$1/\"$'7000\\xff'"), "This file system refuses a name that isn't UTF-8.");
+
+		// Whether the file with that name is still there. It's removed, so the test's folder can be deleted.
+		public bool TakeNameThatIsNotUtf8() => RunBash("rm \"$1/\"$'7000\\xff'");
+
 		public void AddProcess(int pid, int parent, int start, params string[] arguments)
 		{
 			string folder = Path.Combine(Tree, $"{pid}");
@@ -1453,14 +1690,49 @@ public sealed class RepositoryConfigTests
 		public string StatOf(int pid) => Path.Combine(Tree, $"{pid}", "stat");
 
 		// A line as /proc has it: the program's name in brackets is the second field, the start time the 22nd.
-		public void WriteStat(int pid, string name, int start) => File.WriteAllText(
-			StatOf(pid),
-			$"{pid} ({name}) S 1 {pid} {pid} 0 -1 4194304 389 635 0 0 11 12 13 14 20 0 1 0 {start} 9302016 1197 "
-			+ "18446744073709551615 1 1 0 0 0 0 2 4 65536 1 0 0 17 8 0 0 0 0 0 0 0 0 0 0 0 0 0\n");
+		public void WriteStat(int pid, string name, int start) => WriteStat(pid, $"({name})", $"{start}");
 
-		// Cut off before the start time.
-		public void WriteMalformedStat(int pid) =>
-			File.WriteAllText(StatOf(pid), $"{pid} (claude) S 1 {pid} {pid} 0 -1 4194304\n");
+		// What a row named `stat: <fault>` or `boot id: <fault>` breaks. Any other row breaks nothing.
+		public void BreakProcessTree(int pid, string row)
+		{
+			switch (row)
+			{
+				case "stat: missing":
+					File.Delete(StatOf(pid));
+					break;
+				case "stat: cut off":
+					WriteText(StatOf(pid), $"{pid} (claude) S 1 {pid} {pid} 0 -1 4194304\n");
+					break;
+				case "stat: no closing bracket":
+					WriteStat(pid, "(claude", "12345");
+					break;
+				case "stat: a start that isn't digits":
+					WriteStat(pid, "(claude)", "12x45");
+					break;
+				case "boot id: missing":
+					File.Delete(BootIdFile);
+					break;
+				case "boot id: empty":
+					WriteText(BootIdFile, "");
+					break;
+				case "boot id: whitespace only":
+					WriteText(BootIdFile, " \n");
+					break;
+				case "boot id: two lines":
+					WriteText(BootIdFile, $"{BootId}\n{BootId}\n");
+					break;
+				case "boot id: a space inside":
+					WriteText(BootIdFile, $"{BootId} {BootId}\n");
+					break;
+				case "boot id: a folder":
+					File.Delete(BootIdFile);
+					Directory.CreateDirectory(BootIdFile);
+					break;
+				default:
+					row.Should().NotStartWith("stat: ").And.NotStartWith("boot id: ");
+					break;
+			}
+		}
 
 		public void WriteRecord(string name, string content)
 		{
@@ -1473,7 +1745,7 @@ public sealed class RepositoryConfigTests
 		{
 			for (int pid = from; pid < from + count; pid++)
 			{
-				WriteRecord($"{pid}", $"{pid} 1\n");
+				WriteRecord($"{pid}", $"{pid} 1 {BootId}\n");
 			}
 		}
 
@@ -1481,10 +1753,17 @@ public sealed class RepositoryConfigTests
 
 		// Runs the hook on the fake tree as the child of process <start>. A null stdin is held open, with nothing written
 		// to it, until the hook has exited.
-		public Task<HookResult> RunAsync(string[] arguments, string? stdin, int start = 300) => RunAsync(
-			new ProcessStartInfo(
-				"python3", ["-I", "-c", OnAFakeTree, HookIn(Checkout), Tree, $"{start}", .. arguments]),
-			stdin);
+		public Task<HookResult> RunAsync(
+			string[] arguments, string? stdin, int start = 300, Vanishing? vanishing = null)
+		{
+			string[] vanish = vanishing is null
+				? ["", "", ""]
+				: [vanishing.Call, Path.Combine(Records, vanishing.Name), VanishedMark];
+			return RunAsync(
+				new ProcessStartInfo(
+					"python3", ["-I", "-c", OnAFakeTree, HookIn(Checkout), Tree, $"{start}", .. vanish, .. arguments]),
+				stdin);
+		}
 
 		// Runs the commands, each a child of one stand-in lead on the machine's own processes, until one fails. The last
 		// `exit` keeps the shell from becoming the last command.
@@ -1502,7 +1781,49 @@ public sealed class RepositoryConfigTests
 			return RunAsync(start, "");
 		}
 
-		public void Dispose() => Directory.Delete(Scratch, recursive: true);
+		public void Dispose()
+		{
+			AllowListingTheRecords();
+			TakeNameThatIsNotUtf8();
+			Directory.Delete(Scratch, recursive: true);
+		}
+
+		private static void SetMode(string path, UnixFileMode mode)
+		{
+			Assert.SkipWhen(OperatingSystem.IsWindows(), "The row needs Unix modes.");
+			if (!OperatingSystem.IsWindows())
+			{
+				File.SetUnixFileMode(path, mode);
+			}
+		}
+
+		private static bool Opens(Action open)
+		{
+			try
+			{
+				open();
+				return true;
+			}
+			catch (UnauthorizedAccessException)
+			{
+				return false;
+			}
+		}
+
+		// Whether a script exits 0, with the records folder as its first argument.
+		private bool RunBash(string script)
+		{
+			using Process bash = Process.Start(
+				new ProcessStartInfo("bash", ["-c", script, "bash", Records]) { RedirectStandardError = true })!;
+			bash.StandardError.ReadToEnd();
+			bash.WaitForExit();
+			return bash.ExitCode == 0;
+		}
+
+		private void WriteStat(int pid, string name, string start) => File.WriteAllText(
+			StatOf(pid),
+			$"{pid} {name} S 1 {pid} {pid} 0 -1 4194304 389 635 0 0 11 12 13 14 20 0 1 0 {start} 9302016 1197 "
+			+ "18446744073709551615 1 1 0 0 0 0 2 4 65536 1 0 0 17 8 0 0 0 0 0 0 0 0 0 0 0 0 0\n");
 
 		private static string HookIn(string checkout) =>
 			Path.Combine(checkout, ".claude", "hooks", "team-message.py");

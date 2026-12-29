@@ -2355,7 +2355,8 @@ team_event() {
 # The exit code for that SendMessage, on the fake process tree a third argument names.
 team_code() { team_event_code "$(team_event "$1" "${2:-}")" "${3:-}"; }
 # One process of a fake tree, laid out as /proc has it: the tree, the process, its parent, then its arguments. Its start
-# time is its process id with two noughts after it.
+# time is its process id with two noughts after it, and the tree gets the machine's boot id.
+team_boot_id=3f2b8c1e-9d47-4a60-b5e2-7c1d0f9a8b36
 team_process() {
 	local dir="$1/$2"
 	mkdir -p "$dir"
@@ -2365,6 +2366,8 @@ team_process() {
 		>"$dir/stat"
 	shift 3
 	printf '%s\0' "$@" >"$dir/cmdline"
+	mkdir -p "${dir%/*}/sys/kernel/random"
+	printf '%s\n' "$team_boot_id" >"${dir%/*}/sys/kernel/random/boot_id"
 }
 # A fake tree: init (1), the launching process (200) with the parent and arguments given, and the hook's shell (300)
 # between it and the hook. Prints the tree's folder.
@@ -2383,7 +2386,7 @@ team_binary=/home/u/.local/share/claude/versions/2.1.355
 team_live=("$team_binary" --agent-id job-5@session-a --agent-name job-5 --team-name session-a --agent-color yellow
 	--parent-session-id edbc780a-fc96-47c5-835a-a1fcd3b4087d --agent-type workshop-builder)
 # The record of the launching process (200) every fake tree has, as a lead's --record writes it.
-team_record_lead() { printf '200 20000\n' >"$team_records/200"; }
+team_record_lead() { printf '200 20000 %s\n' "$team_boot_id" >"$team_records/200"; }
 team_record_lead
 lead_tree="$(team_tree lead 1 claude)"
 for to in job-1 job-42 job-1234 team-lead; do
