@@ -1025,6 +1025,57 @@ public sealed class DashboardCliTests : IDisposable
 		body.Reads.Should().Be(2);
 	}
 
+	// HttpListener answers a malformed chunk itself, on a thread of its own, and nothing outside it can hold that answer
+	// halfway. So the test starts the other answer in its place, while the body is read, and then lets the limit pass.
+	[Fact]
+	public async Task RefuseAsync_AnotherAnswerStartedBeforeTheLimit_LeavesThatAnswer()
+	{
+		// Arrange
+		int port = FreePort();
+		using HandTime clock = new();
+		using HttpListener listener = new();
+		listener.Prefixes.Add($"http://127.0.0.1:{port}/");
+		listener.Start();
+		using TcpClient client = await ConnectAsync(port);
+		await client.GetStream().WriteAsync(StalledChunk(port), TestContext.Current.CancellationToken);
+		HttpListenerContext context =
+			await listener.GetContextAsync().WaitAsync(_patience, TestContext.Current.CancellationToken);
+		context.Response.KeepAlive = false;
+		Task refusing = Timed(port, clock).RefuseAsync(context, TestContext.Current.CancellationToken);
+		bool limited = await clock.WaitForTimerAsync();
+		context.Response.StatusCode = 400;
+		context.Response.ContentLength64 = 9;
+		await context.Response.OutputStream.WriteAsync("Bad chunk"u8.ToArray(), TestContext.Current.CancellationToken);
+
+		// Act
+		await clock.FireLatestAsync();
+		Func<Task> refused = () => refusing.WaitAsync(_patience, TestContext.Current.CancellationToken);
+
+		// Assert
+		limited.Should().BeTrue("reading a refused body has a limit");
+		await refused.Should().NotThrowAsync("the client has an answer, and the dashboard goes on serving");
+		string answer = await ReadToEndAsync(client.GetStream());
+		answer.Should().StartWith("HTTP/1.1 400 ").And.EndWith("\r\n\r\nBad chunk");
+	}
+
+	// What a refusal met when it raced HttpListener's own answer. Only the first can be brought about by hand, above.
+	[Theory]
+	[InlineData(typeof(InvalidOperationException), true)]
+	[InlineData(typeof(ArgumentException), true)]
+	[InlineData(typeof(NullReferenceException), true)]
+	[InlineData(typeof(NotSupportedException), false)]
+	public void IsAnswerRace_AnException_SaysWhetherTwoAnswersMet(Type type, bool expected)
+	{
+		// Arrange
+		Exception exception = (Exception)Activator.CreateInstance(type)!;
+
+		// Act
+		bool race = DashboardCli.IsAnswerRace(exception);
+
+		// Assert
+		race.Should().Be(expected);
+	}
+
 	// Stops the dashboard and gives its exit code.
 	private static async Task<int> StopAsync(CancellationTokenSource stop, Task<int> serving)
 	{
