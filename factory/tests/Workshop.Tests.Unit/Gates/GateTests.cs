@@ -7410,6 +7410,7 @@ public sealed class GateTests : IDisposable
 	[InlineData("no report, and no code changed")]
 	[InlineData("no report, and code changed")]
 	[InlineData("from a scratch folder behind a link")]
+	[InlineData("a report that names a DTD")]
 	public async Task GateJobAsync_FreshRunStandsIn_PutsItsResultsInTheJobsWorktree(string how)
 	{
 		// Arrange
@@ -7438,9 +7439,18 @@ public sealed class GateTests : IDisposable
 				break;
 		}
 
-		_freshRun = fresh => FreshResults(fresh, how == "from a scratch folder behind a link"
-			? fresh.Replace(_freshIn!, _scratch.Path, StringComparison.Ordinal)
-			: fresh, reports);
+		_freshRun = fresh =>
+		{
+			CommandResult run = FreshResults(fresh, how == "from a scratch folder behind a link"
+				? fresh.Replace(_freshIn!, _scratch.Path, StringComparison.Ordinal)
+				: fresh, reports);
+			if (how == "a report that names a DTD")
+			{
+				NameDtd(fresh);
+			}
+
+			return run;
+		};
 
 		// Act
 		Outcome<GateRun> first = await MergeGateAsync(_tested.Path, push: false);
@@ -8949,6 +8959,18 @@ public sealed class GateTests : IDisposable
 		string file = Path.Combine(tree, "TestResults", "coverage", "Cobertura.xml");
 		Directory.CreateDirectory(Path.GetDirectoryName(file)!);
 		File.WriteAllText(file, Report(root, hits));
+	}
+
+	// Puts the DTD a real report names into a tree's report, right after its XML declaration.
+	private static void NameDtd(string tree)
+	{
+		const string Declaration = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n";
+		string file = Path.Combine(tree, "TestResults", "coverage", "Cobertura.xml");
+		string report = File.ReadAllText(file);
+		report.Should().StartWith(Declaration);
+		File.WriteAllText(file, report.Insert(
+			Declaration.Length,
+			"<!DOCTYPE coverage SYSTEM \"http://cobertura.sourceforge.net/xml/coverage-04.dtd\">\n"));
 	}
 
 	// The merged coverage as a run in this folder names the file it measured.

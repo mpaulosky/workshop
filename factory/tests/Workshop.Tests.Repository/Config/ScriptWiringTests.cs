@@ -367,6 +367,30 @@ public sealed partial class ScriptWiringTests
 		bullet.Should().Contain(sentence);
 	}
 
+	// factory/CLAUDE.md goes to every repository the Workshop is applied to, and this class doesn't: the note that names
+	// its test has to say so, or it sends their readers to a test they don't have.
+	[Fact]
+	public void FactoryNotes_PushWiringTest_IsSaidToBeTheWorkshopsOwn()
+	{
+		// Arrange
+		const string From = "- `gate.cs` runs the main checkout's";
+		string path = Path.Combine(RepositoryRoot.Find(), "factory", "CLAUDE.md");
+
+		// Act
+		string notes = File.ReadAllText(path).ReplaceLineEndings("\n");
+
+		// Assert
+		int start = notes.IndexOf(From, StringComparison.Ordinal);
+		start.Should().BeGreaterThanOrEqualTo(0, $"factory/CLAUDE.md has the bullet that starts with {From}");
+		int end = notes.IndexOf("\n- ", start + From.Length, StringComparison.Ordinal);
+		end.Should().BePositive("another bullet follows it");
+		string bullet = Whitespace().Replace(notes[start..end], " ");
+		bullet.Should().Contain(
+			"`gate.cs` builds the push from `settings?.Repository` and that variable, which "
+			+ "`ScriptWiringTests.GateScript_Gate_GetsThePushForTheTrustedRepository` pins, a test in the Workshop's own "
+			+ "repository that the repositories it's applied to don't get.");
+	}
+
 	// A call's arguments, split at the commas outside every pair of brackets.
 	private static List<string> Arguments(string list)
 	{
