@@ -48,6 +48,9 @@ command, and never write directly in `$TMPDIR`: builders running side by side sh
 overwrite another's. Never use a folder at a fixed path instead, which another user of the machine could have made
 first.
 
+Make each proof copy, a copy of the tree or of files that you make to prove a `Fails if:` change or a claim, inside that
+scratch folder, and remove every proof copy before `STATUS: DONE`.
+
 ## Test-first
 
 1. Write the tests the spec names, and nothing else yet. Commit them on their own: `test(<scope>): <Summary>`.
