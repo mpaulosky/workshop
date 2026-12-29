@@ -390,7 +390,7 @@ public sealed class JobFoldersTests : IDisposable
 		// Arrange
 		Assert.SkipWhen(OperatingSystem.IsWindows(), "Making a link needs a privilege on Windows.");
 		string real = Path.Combine(_root.Path, "real");
-		Directory.CreateDirectory(Path.Combine(real, "repository"));
+		Directory.CreateDirectory(Path.Combine(real, "repository", "factory", "jobs")); // So the check meets real folders.
 		string link = Path.Combine(_root.Path, "link");
 		string root = what == "the root itself" ? link : Path.Combine(link, "repository");
 		Directory.CreateSymbolicLink(link, what == "the root itself" ? Path.Combine(real, "repository") : real);
@@ -1738,7 +1738,8 @@ internal static class PlantedFiles
 		return Task.Run(run, cancellationToken).WaitAsync(s_pipeWait, cancellationToken);
 	}
 
-	/// Gives what renames "a pipe", or "a file" with this text, over the path. The other file is made in the folder first.
+	/// Gives what renames "a pipe", or "a file" with this text, over the path. The other file is made in the folder
+	/// first.
 	public static async Task<Action> SwapAsync(string path, string with, string text, string folder)
 	{
 		string other = Path.Combine(folder, "swapped-in");
