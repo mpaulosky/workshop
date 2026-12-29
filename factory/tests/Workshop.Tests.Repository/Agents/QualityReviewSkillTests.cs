@@ -126,31 +126,261 @@ public sealed class QualityReviewSkillTests
 			+ "the sandbox, and use the path it prints in every later command and prompt. A job's commands can't write "
 			+ "`~/.cache`. Never use a folder in `$TMPDIR`, `/tmp` or the repository instead, where they could change the "
 			+ "instructions a replay runs on, or one at a fixed path, which another user of the machine could have made "
-			+ "first. Save each version of the agent's file, without its frontmatter, in it, outside the sandbox too. When "
-			+ "the review is done, remove the folder with `command rm -rf -- <its path>`, also outside the sandbox.");
+			+ "first. Save each version of the agent's file, without its frontmatter, in it, outside the sandbox too. "
+			+ StepOnesLastSentence);
 		skill.Should().NotContain("$TMPDIR/replay/").And.NotContain("${TMPDIR:-/tmp}");
 	}
 
+	private const string StepOnesLastSentence =
+		"When the review is done, first remove the checkouts step 2 put in it, as the end of this section says, and only "
+		+ "then the folder, with `command rm -rf -- '<its path>'`, also outside the sandbox.";
+
 	// A replayed agent reads the checkout and the job's files as its evidence, so a job's commands mustn't be able to
-	// change them, and two jobs' checkouts mustn't share a folder.
+	// change them, and two jobs' checkouts mustn't share a folder. The job's folder is one those commands can write, so a
+	// link planted there would lead the copy to any file of the person's.
 	[Fact]
 	public void Body_CheckingOutAPastJob_PutsTheCheckoutAndItsFilesInStepOnesFolder()
 	{
 		// Arrange
-		string skill = Regex.Replace(File.ReadAllText(SkillPath), @"\s+", " ");
+		string replay = ReplaySection();
 
 		// Act
 		string checkOut = SkillText.Between(
-			SkillText.Between(skill, "## 3. Prove the fix on past jobs", "## 4. Report and ask"),
-			"2. For an agent that reads the code",
-			"3. Spawn one agent per job and version.");
+			replay, "2. For an agent that reads the code", "3. Spawn one agent per job and version.");
 
 		// Assert
 		checkOut.Trim().Should().Be(
 			"2. For an agent that reads the code (intake, spec), check out the commit before the job's pull request merged "
-			+ "in a folder of its own inside step 1's private folder (`git worktree add --detach <step 1's folder>/<issue> "
-			+ "<merge commit>^`) and copy the job's input files into that checkout, both outside the sandbox. Never put "
-			+ "either anywhere else. A reviewer or approver reads `review.diff` and the job's files, and needs no "
-			+ "checkout.");
+			+ "in a folder of its own inside step 1's private folder: `worktree add --detach '<step 1's folder>/<issue>' "
+			+ "<merge commit>^`, through the safe git command (`.claude/skills/branch-review/SKILL.md`, section 1) for `.`, "
+			+ "and never through plain git, which runs the programs the checkout's git config names. When the add fails, "
+			+ "stop that job's replay: copy nothing, spawn no agent for it and tell the person. Then copy the job's input "
+			+ "files from `factory/jobs/<issue>/` into that checkout, outside the sandbox. A job's commands can write that "
+			+ "folder, so copy only regular files, each with `command cp -P`, and never follow a link. Before the copy, "
+			+ "check that neither `factory/jobs` nor the job's folder is a link and that each file is a regular file and no "
+			+ "link, and after it check each copy the same way. When a check or a copy fails, stop that job's replay: spawn "
+			+ "no agent for it and tell the person. Never put the checkout or the copies anywhere else. A reviewer or "
+			+ "approver reads `review.diff` and the job's files, and needs no checkout.");
+	}
+
+	// Git keeps a record of each checkout in the repository, so a folder removed first leaves records behind, and the
+	// command that drops those would drop a job's worktree's too.
+	[Fact]
+	public void Body_ClearingUpAReplay_RemovesTheCheckoutsBeforeStepOnesFolder()
+	{
+		// Arrange
+		string skill = Regex.Replace(File.ReadAllText(SkillPath), @"\s+", " ");
+		string replay = ReplaySection();
+
+		// Act
+		string clearUp = SkillText.Between(
+			replay,
+			"When you're done, clear up in this order.",
+			"A change to the engine or to routing can't be replayed");
+		string stepOne = SkillText.Between(
+			replay, "1. Make a new private folder", "2. For an agent that reads the code");
+
+		// Assert
+		clearUp.Trim().Should().Be(
+			"When you're done, clear up in this order. First remove each checkout step 2 added, which removes git's record "
+			+ "of it too: `worktree remove --force '<step 1's folder>/<issue>'`, through the safe git command for `.`, and "
+			+ "never through plain git. Leave `<worktree>` empty there, since it takes only a path below the repository's "
+			+ "root. `--force` is needed because the copied files aren't committed. Only when every removal has succeeded, "
+			+ "remove step 1's folder, as step 1 says. When a removal fails, go on with the other checkouts, leave that one "
+			+ "and step 1's folder in place, and tell the person. Never run `worktree prune` instead, which would also drop "
+			+ "the record of a job's worktree whose `.git` is gone, and never remove a checkout this review didn't add.");
+		stepOne.Trim().Should().EndWith(" outside the sandbox too. " + StepOnesLastSentence);
+		skill.Should().NotContain("Remove the checkouts when you're done.").And.NotContain("git worktree");
+	}
+
+	// The two commands, exactly as the skill writes them, run in a checkout whose git config a job's commands could have
+	// written, for a folder outside it.
+	[Theory]
+	[InlineData("plain", "replay", false)]
+	[InlineData("space", "John Smith/replay", false)]
+	[InlineData("hook", "replay", true)]
+	[InlineData("filter", "replay", true)]
+	[InlineData("cdpath", "replay", false)]
+	[InlineData("two", "replay", false)]
+	public async Task ReplayCheckoutCommands_FolderOutsideTheRepository_AddAndRemoveRunningNoPlantedProgram(
+		string row, string folder, bool planted)
+	{
+		// Arrange
+		string replay = ReplaySection();
+		string add = FirstWorktreeCommand(SkillText.Between(
+			replay, "2. For an agent that reads the code", "3. Spawn one agent per job and version."));
+		string remove = FirstWorktreeCommand(SkillText.Between(
+			replay, "When you're done, clear up in this order.", "A change to the engine or to routing can't be replayed"));
+		string block = BranchReviewSkillTests.SafeGitCommand(
+			Path.Combine(RepositoryRoot.Find(), ".claude", "skills", "branch-review", "SKILL.md"));
+		string[] issues = row == "two" ? ["7", "8"] : ["7"];
+		string[] kept = [.. issues.Skip(1)];
+		string scratch = Directory.CreateTempSubdirectory("replay-checkout-test-").FullName;
+		string stepOnesFolder = Path.Combine(scratch, folder);
+
+		try
+		{
+			(int setupExit, string commits, string setupError) =
+				await RunBashAsync(ReplaySetup, scratch, row, stepOnesFolder);
+			setupExit.Should().Be(0, $"the scratch checkouts should be set up:\n{setupError}");
+			string[] ids = commits.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+			ids.Should().HaveCount(2).And.OnlyHaveUniqueItems();
+			(string parent, string merge) = (ids[0], ids[1]);
+
+			async Task<(int ExitCode, string Output, string Error)> RunSafelyAsync(string command, string issue)
+			{
+				string filled = command
+					.Replace("<step 1's folder>", stepOnesFolder, StringComparison.Ordinal)
+					.Replace("<issue>", issue, StringComparison.Ordinal)
+					.Replace("<merge commit>", merge, StringComparison.Ordinal);
+				filled.Should().NotContain("<", "every placeholder is one the skill explains");
+				return await RunBashAsync(
+					(row == "cdpath" ? "export CDPATH=\"$SCRATCH/control\"\n" : "") + "builtin cd \"$SCRATCH/work\"\n"
+						+ BranchReviewSkillTests.SafeGitScript(block, ".", "", filled),
+					scratch,
+					row,
+					stepOnesFolder);
+			}
+
+			// Act
+			await RunBashAsync(
+				"cd \"$SCRATCH/control\" && git worktree add --detach ../control-checkout HEAD^",
+				scratch,
+				row,
+				stepOnesFolder);
+			List<(int ExitCode, string Output, string Error)> adds = [];
+			foreach (string issue in issues)
+			{
+				adds.Add(await RunSafelyAsync(add, issue));
+			}
+
+			(_, string added, _) = await RunBashAsync(ReplayRead, scratch, row, stepOnesFolder);
+			foreach (string checkout in issues.Select(issue => Path.Combine(stepOnesFolder, issue)).Where(Directory.Exists))
+			{
+				await File.WriteAllTextAsync(
+					Path.Combine(checkout, "spec.md"), "copied\n", TestContext.Current.CancellationToken);
+			}
+
+			(int removeExit, _, string removeError) = await RunSafelyAsync(remove, issues[0]);
+			(_, string removed, _) = await RunBashAsync(ReplayRead, scratch, row, stepOnesFolder);
+
+			// Assert
+			add.Should().Contain(" --detach ", "git detaches at <commit>^ without it too, so the state can't show it");
+			adds.Should().OnlyContain(run => run.ExitCode == 0, string.Join('\n', adds.Select(run => run.Error)));
+			added.Should().Be(State(folder, issues, parent));
+			removeExit.Should().Be(0, removeError);
+			removed.Should().Be(State(folder, kept, parent));
+			File.Exists(Path.Combine(scratch, "control.ran")).Should().Be(
+				planted, "plain git has to run the planted program, or a quiet run here proves nothing");
+			File.Exists(Path.Combine(scratch, "work.ran")).Should().BeFalse("neither command runs a planted program");
+		}
+		finally
+		{
+			Directory.Delete(scratch, recursive: true);
+		}
+	}
+
+	private static string ReplaySection() => SkillText.Between(
+		Regex.Replace(File.ReadAllText(SkillPath), @"\s+", " "),
+		"## 3. Prove the fix on past jobs",
+		"## 4. Report and ask");
+
+	// The first code span of a step that is a worktree command written for the safe git command, so without `git`.
+	private static string FirstWorktreeCommand(string step)
+	{
+		Match command = Regex.Match(step, "`(worktree [^`]+)`");
+		command.Success.Should().BeTrue("the step should give the safe git command a worktree command");
+		return command.Groups[1].Value;
+	}
+
+	// What ReplayRead prints with these issues' checkouts in step 1's folder: the job's worktree and the saved version
+	// are always there.
+	private static string State(string folder, string[] issues, string head) =>
+		"branches=main\n"
+		+ string.Concat(issues.Select(issue => $"listed={folder}/{issue}\n"))
+		+ "listed=work\nlisted=work/.worktrees/7\n"
+		+ string.Concat(issues.Select(issue => $"in={issue} branch= head={head}\n"))
+		+ "in=saved.md text=saved version\n";
+
+	private const string ReplayRead = """
+		top=$(cd "$SCRATCH" && pwd -P)
+		cd "$SCRATCH/work"
+		echo "branches=$(git for-each-ref --format='%(refname:short)' refs/heads)"
+		git worktree list --porcelain | while IFS= read -r line; do
+			[[ $line != 'worktree '* ]] || echo "listed=${line#"worktree $top/"}"
+		done | LC_ALL=C sort
+		for at in "$STEP_ONE"/*; do
+			if [[ -d $at ]]; then
+				echo "in=${at##*/} branch=$(git -C "$at" symbolic-ref -q HEAD) head=$(git -C "$at" rev-parse HEAD)"
+			else
+				echo "in=${at##*/} text=$(cat "$at")"
+			fi
+		done
+		""";
+
+	// Builds the same checkout twice, $SCRATCH/control and $SCRATCH/work, each with a job's worktree whose `.git` is gone
+	// and, last, its row's planted program, and prints the ids of the last two commits, the older first.
+	private const string ReplaySetup = """
+		set -e
+		mkdir -p "$STEP_ONE"
+		printf 'saved version\n' > "$STEP_ONE/saved.md"
+		git init -q -b main "$SCRATCH/origin"
+		cd "$SCRATCH/origin"
+		[[ $ROW != filter ]] || echo '*.txt filter=x' > .gitattributes
+		for text in first second merge; do
+			echo "$text" > a.txt; git add -A; git commit -q -m "$text"
+		done
+		for name in control work; do
+			at="$SCRATCH/$name" program="$SCRATCH/$name-hooks/post-checkout"
+			git clone -q "$SCRATCH/origin" "$at"
+			git -C "$at" worktree add -q --detach "$at/.worktrees/7" HEAD
+			mv "$at/.worktrees/7/.git" "$SCRATCH/$name-gone"
+			mkdir "$SCRATCH/$name-hooks"
+			printf '#!/bin/bash\necho ran >> "%s"\n[[ $ROW != filter ]] || cat\n' "$SCRATCH/$name.ran" > "$program"
+			chmod +x "$program"
+			case $ROW in
+				hook) git -C "$at" config core.hooksPath "$SCRATCH/$name-hooks" ;;
+				filter) git -C "$at" config filter.x.smudge "$program"; git -C "$at" config filter.x.clean "$program" ;;
+			esac
+		done
+		git -C "$SCRATCH/work" rev-parse HEAD^ HEAD
+		""";
+
+	// Runs a script in the scratch folder, with a scratch HOME and none of the person's git settings.
+	private static async Task<(int ExitCode, string Output, string Error)> RunBashAsync(
+		string script, string scratch, string row, string stepOnesFolder)
+	{
+		CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+		System.Diagnostics.ProcessStartInfo start = new("bash")
+		{
+			WorkingDirectory = scratch,
+			RedirectStandardOutput = true,
+			RedirectStandardError = true,
+		};
+		start.ArgumentList.Add("-c");
+		start.ArgumentList.Add(script);
+		foreach (string name in start.Environment.Keys
+			.Where(key => key.StartsWith("GIT_", StringComparison.Ordinal)).ToList())
+		{
+			start.Environment.Remove(name);
+		}
+
+		start.Environment["GIT_CONFIG_GLOBAL"] = "/dev/null";
+		start.Environment["GIT_CONFIG_NOSYSTEM"] = "1";
+		start.Environment["GIT_AUTHOR_NAME"] = "test";
+		start.Environment["GIT_AUTHOR_EMAIL"] = "test@example.invalid";
+		start.Environment["GIT_COMMITTER_NAME"] = "test";
+		start.Environment["GIT_COMMITTER_EMAIL"] = "test@example.invalid";
+		start.Environment["HOME"] = Path.Combine(scratch, "home");
+		start.Environment["SCRATCH"] = scratch;
+		start.Environment["STEP_ONE"] = stepOnesFolder;
+		start.Environment["ROW"] = row;
+
+		using System.Diagnostics.Process process = System.Diagnostics.Process.Start(start)
+			?? throw new InvalidOperationException("bash didn't start.");
+		Task<string> stdout = process.StandardOutput.ReadToEndAsync(cancellationToken);
+		Task<string> stderr = process.StandardError.ReadToEndAsync(cancellationToken);
+		await process.WaitForExitAsync(cancellationToken);
+		return (process.ExitCode, await stdout, await stderr);
 	}
 }

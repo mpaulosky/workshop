@@ -1678,9 +1678,9 @@ public sealed partial class AgentFilesTests
 				"the rule ends the step, with no exception around it");
 	}
 
-	// The approver rules on a disputed finding whether or not it's marked, but step 6.7 of /workshop sends two sorts of
-	// job elsewhere first: to the spec-writer for missing tests, and to a person when a go-ahead holds and nothing is
-	// marked.
+	// The approver rules on a disputed finding whether or not it's marked, but step 6 of /workshop sends three sorts of
+	// job elsewhere first: step 6.7 to the spec-writer for missing tests, step 6.7 to a person when a go-ahead holds and
+	// nothing is marked, and step 6.8 to a person when the push is held and nothing is marked.
 	[Theory]
 	[InlineData("workshop-reviewer-code")]
 	[InlineData("workshop-reviewer-security")]
@@ -1702,11 +1702,12 @@ public sealed partial class AgentFilesTests
 		// Assert
 		disputed.Should().ContainSingle().Which.Should().EndWith(
 			" The builder can't change the spec, so it disputes such a finding in `build.md` and the approver rules on it, "
-			+ "marked as below or not, with two exceptions. When every `critical` and `warning` finding, every "
+			+ "marked as below or not, with three exceptions. When every `critical` and `warning` finding, every "
 			+ "reviewer's, is marked `specForbidsFix` and is a missing test, the job goes to the spec-writer first, unless "
 			+ "it's a manual job, its go-ahead holds or it has no send-back for tests left. When the job's go-ahead holds "
 			+ "and no `critical` or `warning` finding is marked `specForbidsFix` or `needsSpec`, a person is asked first. "
-			+ "Your job is to make sure they see it.");
+			+ "When the job's push is held (`held` in `gate.json`) and no `critical` or `warning` finding is marked "
+			+ "`specForbidsFix` or `needsSpec`, a person is asked first too. Your job is to make sure they see it.");
 		text.Should()
 			.NotContain("marked as below or not: your job")
 			.And.NotContain("when you mark every such finding as below, a person does");
@@ -1717,7 +1718,14 @@ public sealed partial class AgentFilesTests
 				+ "below for a finding the spec forbids fixing")
 			.And.Contain(
 				"With other findings only, go to step 7.3 with the reason \"go-ahead lapsed: review findings\" and the "
-				+ "findings. The `## Findings not applied` rule below doesn't apply to such a job.");
+				+ "findings. The `## Findings not applied` rule below doesn't apply to such a job.")
+			.And.Contain(
+				"But when `factory/jobs/<n>/build.md` has a `## Findings not applied` section, the builder disputed "
+				+ "findings: skip the rest of this step, and the approver rules on them and on every open finding. "
+				+ "8. When `gate.json` has `held`, a person reads the change before it's pushed. **The copy comes first.**")
+			.And.Contain(
+				"and its rule on the diff holds. Then `job.cs move <n> escalated --note \"protected paths: held for a "
+				+ "person\"`. Write into the question's go-ahead the commit that copy was made at");
 	}
 
 	// A case found while building that needs a test the spec doesn't name goes back to the spec-writer, so the spec
