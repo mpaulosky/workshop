@@ -1002,7 +1002,7 @@ public sealed class DashboardCliTests : IDisposable
 		});
 
 		// Act
-		Func<Task> discarding = () => Timed(FreePort(), clock).DiscardBodyAsync(body, stop.Token);
+		Func<Task> discarding = async () => await Timed(FreePort(), clock).DiscardBodyAsync(body, stop.Token);
 
 		// Assert
 		await discarding.Should().ThrowAsync<OperationCanceledException>("a stop leaves nobody to answer");
@@ -1018,7 +1018,7 @@ public sealed class DashboardCliTests : IDisposable
 
 		// Act
 		Func<Task> discarding =
-			() => Timed(FreePort(), clock).DiscardBodyAsync(body, TestContext.Current.CancellationToken);
+			async () => await Timed(FreePort(), clock).DiscardBodyAsync(body, TestContext.Current.CancellationToken);
 
 		// Assert
 		await discarding.Should().NotThrowAsync("the client may still be there for the answer");

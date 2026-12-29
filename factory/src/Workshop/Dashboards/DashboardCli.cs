@@ -338,8 +338,9 @@ public sealed class DashboardCli(
 		}
 	}
 
-	// Reads the body to its end, or until the limit has passed, and throws it away.
-	private async Task DiscardBodyAsync(Stream body, CancellationToken cancellationToken)
+	// Reads the body to its end, or until the limit has passed, and throws it away. Internal for the tests: no real
+	// connection keeps bytes ready at every read.
+	internal async Task DiscardBodyAsync(Stream body, CancellationToken cancellationToken)
 	{
 		using CancellationTokenSource limit = new(_refusedBodyLimit, time);
 		using CancellationTokenSource reading =
