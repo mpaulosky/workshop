@@ -1071,9 +1071,7 @@ public sealed class GitBranchChangesTests
 		List<(string Line, string? Variables)> calls = [];
 		RecordEveryCall((args, environment) => calls.Add((
 			string.Join('|', args),
-			environment is null ? null : string.Join('|', environment
-				.OrderBy(variable => variable.Key, StringComparer.Ordinal)
-				.Select(variable => $"{variable.Key}={variable.Value}")))));
+			environment is null ? null : SortedPairs.Join(environment))));
 
 		// Act
 		await _sut.ReadAsync(Worktree, "origin/main", TestContext.Current.CancellationToken);
@@ -1333,9 +1331,7 @@ public sealed class GitBranchChangesTests
 						&& environment.GetValueOrDefault("GIT_GRAFT_FILE") == "/dev/null"
 						&& environment.GetValueOrDefault("GIT_NO_LAZY_FETCH") == "1"
 						&& (!addedLines || environment.GetValueOrDefault("GIT_DIFF_OPTS") == string.Empty)
-						&& (!shared || string.Join(
-							'|', environment.OrderBy(variable => variable.Key, StringComparer.Ordinal)
-								.Select(variable => $"{variable.Key}={variable.Value}")) == variables)),
+						&& (!shared || SortedPairs.Join(environment) == variables)),
 					Arg.Any<CancellationToken>())
 				.Returns(result);
 			return;

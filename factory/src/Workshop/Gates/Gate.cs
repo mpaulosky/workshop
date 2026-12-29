@@ -1470,14 +1470,7 @@ public sealed partial class Gate(
 			throw new IOException($"{path} is no plain file with a report.");
 		}
 
-		// The report names a DTD on the web; it's never fetched.
-		XmlReaderSettings settings = new() { DtdProcessing = DtdProcessing.Ignore, XmlResolver = null };
-		XDocument document;
-		using (XmlReader reader = XmlReader.Create(path, settings))
-		{
-			document = XDocument.Load(reader);
-		}
-
+		XDocument document = LineCoverage.Load(path);
 		foreach (XAttribute file in document.Descendants("class").Attributes("filename"))
 		{
 			string? root = roots.FirstOrDefault(

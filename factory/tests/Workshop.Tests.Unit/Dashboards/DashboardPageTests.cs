@@ -1137,7 +1137,6 @@ public sealed class DashboardPageTests
 			.And.NotMatchRegex(@"<(\w+)[^>]*>\s*</\1>", "no element is empty");
 	}
 
-	// Each job finishes a minute after the one before, so the highest issue finished last.
 	[Fact]
 	public void Render_NeedsYouHeadingLink_HasTheButtonsFocusStyle()
 	{
@@ -1159,6 +1158,7 @@ public sealed class DashboardPageTests
 		}
 	}
 
+	// Each job finishes a minute after the one before, so the highest issue finished last.
 	private static IEnumerable<DashboardJob> FinishedJobs(int count)
 	{
 		return Enumerable.Range(1, count).Select(issue => Finished(issue, issue));

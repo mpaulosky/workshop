@@ -27,11 +27,7 @@ internal static class LineCoverage
 	/// <returns>Covered and total lines per relative path.</returns>
 	public static Dictionary<string, (int Covered, int Total)> Read(string path, string root)
 	{
-		// The report names a DTD on the web; it's never fetched.
-		XmlReaderSettings settings = new() { DtdProcessing = DtdProcessing.Ignore, XmlResolver = null };
-		using XmlReader reader = XmlReader.Create(path, settings);
-		XDocument report = XDocument.Load(reader);
-
+		XDocument report = Load(path);
 		Dictionary<string, Dictionary<int, bool>> files = new(StringComparer.Ordinal);
 		foreach (XElement @class in report.Descendants("class"))
 		{
@@ -48,5 +44,18 @@ internal static class LineCoverage
 
 		return files.ToDictionary(
 			entry => entry.Key, entry => (entry.Value.Values.Count(hit => hit), entry.Value.Count), StringComparer.Ordinal);
+	}
+
+	/// <summary>
+	///   Loads the report, with the DTD it names ignored.
+	/// </summary>
+	/// <param name="path">The report.</param>
+	/// <returns>The report.</returns>
+	internal static XDocument Load(string path)
+	{
+		// The report names a DTD on the web; it's never fetched.
+		XmlReaderSettings settings = new() { DtdProcessing = DtdProcessing.Ignore, XmlResolver = null };
+		using XmlReader reader = XmlReader.Create(path, settings);
+		return XDocument.Load(reader);
 	}
 }
