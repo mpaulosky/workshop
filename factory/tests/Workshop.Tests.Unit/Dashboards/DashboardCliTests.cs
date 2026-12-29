@@ -968,6 +968,63 @@ public sealed class DashboardCliTests : IDisposable
 		clock.Made.Should().Equal(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
 	}
 
+	// These three ask the discard itself, with a body whose reads all complete at once: a real listener's reads mostly
+	// wait, and closing it ends them, which hides a missing check between reads.
+	[Fact]
+	public async Task DiscardBodyAsync_LimitPassesWhileBytesAreAlwaysReady_StopsReading()
+	{
+		// Arrange
+		using HandTime clock = new();
+		using ReadyBody body = new(eventAt: 3, () =>
+		{
+			clock.FireLatest();
+			return 1;
+		});
+
+		// Act
+		await Timed(FreePort(), clock).DiscardBodyAsync(body, TestContext.Current.CancellationToken);
+
+		// Assert
+		body.Reads.Should().Be(3);
+	}
+
+	[Fact]
+	public async Task DiscardBodyAsync_StoppedWhileBytesAreAlwaysReady_StopsReading()
+	{
+		// Arrange
+		using HandTime clock = new();
+		using CancellationTokenSource stop =
+			CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+		using ReadyBody body = new(eventAt: 3, () =>
+		{
+			stop.Cancel();
+			return 1;
+		});
+
+		// Act
+		Func<Task> discarding = () => Timed(FreePort(), clock).DiscardBodyAsync(body, stop.Token);
+
+		// Assert
+		await discarding.Should().ThrowAsync<OperationCanceledException>("a stop leaves nobody to answer");
+		body.Reads.Should().Be(3);
+	}
+
+	[Fact]
+	public async Task DiscardBodyAsync_ReadFailsWithAnIOException_EndsWithoutThrowing()
+	{
+		// Arrange
+		using HandTime clock = new();
+		using ReadyBody body = new(eventAt: 2, () => throw new IOException("The connection broke."));
+
+		// Act
+		Func<Task> discarding =
+			() => Timed(FreePort(), clock).DiscardBodyAsync(body, TestContext.Current.CancellationToken);
+
+		// Assert
+		await discarding.Should().NotThrowAsync("the client may still be there for the answer");
+		body.Reads.Should().Be(2);
+	}
+
 	// Stops the dashboard and gives its exit code.
 	private static async Task<int> StopAsync(CancellationTokenSource stop, Task<int> serving)
 	{
@@ -1164,6 +1221,33 @@ public sealed class DashboardCliTests : IDisposable
 		}
 	}
 
+	// A body whose reads all complete at once, whatever their token says. One read does what the test gives it, and the
+	// body ends after 100, so a reader that should have stopped fails the test and doesn't hang it.
+	private sealed class ReadyBody(int eventAt, Func<int> happens) : MemoryStream
+	{
+		private const int MostReads = 100;
+
+		public int Reads { get; private set; }
+
+		public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+		{
+			Reads++;
+			if (Reads != eventAt)
+			{
+				return ValueTask.FromResult(Reads < MostReads ? 1 : 0);
+			}
+
+			try
+			{
+				return ValueTask.FromResult(happens());
+			}
+			catch (IOException exception)
+			{
+				return ValueTask.FromException<int>(exception);
+			}
+		}
+	}
+
 	// A clock that stands at noon, keeps the due time of each timer it's asked for, and fires one only when a test says
 	// so.
 	private sealed class HandTime : TimeProvider, IDisposable
@@ -1213,14 +1297,19 @@ public sealed class DashboardCliTests : IDisposable
 		// On a thread of its own, as a real timer fires, so what it sets off never runs inside the test.
 		public Task FireLatestAsync()
 		{
+			return Task.Run(FireLatest, TestContext.Current.CancellationToken)
+				.WaitAsync(_patience, TestContext.Current.CancellationToken);
+		}
+
+		public void FireLatest()
+		{
 			Timer? latest;
 			lock (_lock)
 			{
 				latest = _timers.LastOrDefault();
 			}
 
-			return Task.Run(() => latest?.Fire(), TestContext.Current.CancellationToken)
-				.WaitAsync(_patience, TestContext.Current.CancellationToken);
+			latest?.Fire();
 		}
 
 		public void Dispose()
