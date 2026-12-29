@@ -130,4 +130,27 @@ public sealed class QualityReviewSkillTests
 			+ "the review is done, remove the folder with `command rm -rf -- <its path>`, also outside the sandbox.");
 		skill.Should().NotContain("$TMPDIR/replay/").And.NotContain("${TMPDIR:-/tmp}");
 	}
+
+	// A replayed agent reads the checkout and the job's files as its evidence, so a job's commands mustn't be able to
+	// change them, and two jobs' checkouts mustn't share a folder.
+	[Fact]
+	public void Body_CheckingOutAPastJob_PutsTheCheckoutAndItsFilesInStepOnesFolder()
+	{
+		// Arrange
+		string skill = Regex.Replace(File.ReadAllText(SkillPath), @"\s+", " ");
+
+		// Act
+		string checkOut = SkillText.Between(
+			SkillText.Between(skill, "## 3. Prove the fix on past jobs", "## 4. Report and ask"),
+			"2. For an agent that reads the code",
+			"3. Spawn one agent per job and version.");
+
+		// Assert
+		checkOut.Trim().Should().Be(
+			"2. For an agent that reads the code (intake, spec), check out the commit before the job's pull request merged "
+			+ "in a folder of its own inside step 1's private folder (`git worktree add --detach <step 1's folder>/<issue> "
+			+ "<merge commit>^`) and copy the job's input files into that checkout, both outside the sandbox. Never put "
+			+ "either anywhere else. A reviewer or approver reads `review.diff` and the job's files, and needs no "
+			+ "checkout.");
+	}
 }

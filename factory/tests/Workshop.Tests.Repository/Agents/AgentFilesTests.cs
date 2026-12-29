@@ -1678,7 +1678,9 @@ public sealed partial class AgentFilesTests
 				"the rule ends the step, with no exception around it");
 	}
 
-	// The approver rules on a disputed finding whether or not it's marked, and only then is a person asked.
+	// The approver rules on a disputed finding whether or not it's marked, but step 6.7 of /workshop sends two sorts of
+	// job elsewhere first: to the spec-writer for missing tests, and to a person when a go-ahead holds and nothing is
+	// marked.
 	[Theory]
 	[InlineData("workshop-reviewer-code")]
 	[InlineData("workshop-reviewer-security")]
@@ -1688,14 +1690,33 @@ public sealed partial class AgentFilesTests
 		string path = AgentPath(name);
 
 		// Act
-		string text = Regex.Replace(File.ReadAllText(path), @"\s+", " ");
+		string raw = File.ReadAllText(path);
+		string text = Regex.Replace(raw, @"\s+", " ");
+		string[] disputed =
+		[
+			.. Blocks(Section(raw, "## Grading"))
+				.Where(block => block.Contains("it disputes such a finding in `build.md`", StringComparison.Ordinal)),
+		];
+		string step = WorkshopReviewStep();
 
 		// Assert
+		disputed.Should().ContainSingle().Which.Should().EndWith(
+			" The builder can't change the spec, so it disputes such a finding in `build.md` and the approver rules on it, "
+			+ "marked as below or not, with two exceptions. When every `critical` and `warning` finding, every "
+			+ "reviewer's, is marked `specForbidsFix` and is a missing test, the job goes to the spec-writer first, unless "
+			+ "it's a manual job, its go-ahead holds or it has no send-back for tests left. When the job's go-ahead holds "
+			+ "and no `critical` or `warning` finding is marked `specForbidsFix` or `needsSpec`, a person is asked first. "
+			+ "Your job is to make sure they see it.");
 		text.Should()
-			.Contain(
-				"The builder can't change the spec, so it disputes such a finding in `build.md` and the approver rules on "
-				+ "it, marked as below or not: your job is to make sure they see it.")
+			.NotContain("marked as below or not: your job")
 			.And.NotContain("when you mark every such finding as below, a person does");
+		step.Should()
+			.Contain(
+				"When any of them has `\"specForbidsFix\": true` or `\"needsSpec\": true`, a missing test included, the job "
+				+ "goes to the approver first, so its findings are ruled on before the person is asked")
+			.And.Contain(
+				"With other findings only, go to step 7.3 with the reason \"go-ahead lapsed: review findings\" and the "
+				+ "findings.");
 	}
 
 	// A case found while building that needs a test the spec doesn't name goes back to the spec-writer, so the spec

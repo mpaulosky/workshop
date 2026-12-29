@@ -499,6 +499,24 @@ public sealed class ProcessDocsTests
 			+ "files jobs keep coming back to. No script changes that list.");
 	}
 
+	// The builder's own instructions let a teammate run the line-width check, the one form of the gate that decides
+	// nothing.
+	[Fact]
+	public void WorkshopDoc_PanePerJob_NamesTheOneFormOfTheGateATeammateRuns()
+	{
+		// Arrange
+		string text = Raw(WorkshopDoc);
+
+		// Act
+		string bullet = Bullet(text, "- **A pane per job, as a trial**");
+
+		// Assert
+		bullet.Should().Contain(
+			"so no verdict passes through a teammate. That it runs no `job.cs` or `gate.cs` but `gate.cs -- --long-lines` "
+			+ "is a rule in its instructions, not a limit anything holds it to. A teammate lasts one builder run:");
+		Regex.Count(bullet, Regex.Escape("gate.cs")).Should().Be(2, "the bullet names no other form of the gate");
+	}
+
 	[Theory]
 	[InlineData(
 		"seed/CLAUDE.md",
