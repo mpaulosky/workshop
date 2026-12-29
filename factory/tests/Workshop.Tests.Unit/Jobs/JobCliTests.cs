@@ -1686,6 +1686,11 @@ public sealed class JobCliTests : IDisposable
 		{
 			error.Should().Be(refusal + Environment.NewLine);
 		}
+
+		// GitHub's main is asked for once, about the main checkout and with the caller's own token.
+		(string, CancellationToken)[] asked =
+			exitCode == 2 ? [] : [(_folder.Path, TestContext.Current.CancellationToken)];
+		origin.Calls.Should().Equal(asked);
 	}
 
 	[Theory]

@@ -28,6 +28,7 @@ public sealed class PipelineFilesToReadTests : IDisposable
 	private readonly TempDirectory _folder = new();
 	private readonly string _root;
 	private readonly string _outside;
+	private FixedOrigin? _origin;
 
 	public PipelineFilesToReadTests()
 	{
@@ -70,6 +71,7 @@ public sealed class PipelineFilesToReadTests : IDisposable
 		// Assert
 		outcome.ErrorCode.Should().BeNull();
 		outcome.Value.Should().Equal(expected);
+		OriginWasAskedOnceAbout(_root);
 	}
 
 	[Theory]
@@ -113,6 +115,7 @@ public sealed class PipelineFilesToReadTests : IDisposable
 		// Assert
 		outcome.ErrorCode.Should().Be("Files.ConfigNotGitHubs");
 		outcome.Value.Should().BeNull();
+		OriginWasAskedOnceAbout(_root);
 	}
 
 	[Theory]
@@ -136,6 +139,7 @@ public sealed class PipelineFilesToReadTests : IDisposable
 		if (message is not null)
 		{
 			outcome.Message.Should().Be(message, "the check's own message says why");
+			OriginWasAskedOnceAbout(_root);
 		}
 
 		outcome.Value.Should().BeNull();
@@ -166,6 +170,7 @@ public sealed class PipelineFilesToReadTests : IDisposable
 		// Assert
 		outcome.ErrorCode.Should().Be("Config.Invalid");
 		outcome.Value.Should().BeNull();
+		OriginWasAskedOnceAbout(_root);
 	}
 
 	// A plain file stands wherever a check that judges too little would look, so only the link can refuse the entry.
@@ -207,6 +212,7 @@ public sealed class PipelineFilesToReadTests : IDisposable
 			outcome.ErrorCode.Should().Be("Files.LeadsOutside");
 			outcome.Message.Should().Contain(entry);
 			outcome.Value.Should().BeNull();
+			OriginWasAskedOnceAbout(_root);
 		}
 		finally
 		{
@@ -262,6 +268,7 @@ public sealed class PipelineFilesToReadTests : IDisposable
 		// Assert
 		outcome.ErrorCode.Should().BeNull();
 		outcome.Value.Should().Equal(entry);
+		OriginWasAskedOnceAbout(root);
 	}
 
 	[Fact]
@@ -280,11 +287,13 @@ public sealed class PipelineFilesToReadTests : IDisposable
 		(await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken)).Should().Be(planted);
 		outcome.ErrorCode.Should().BeNull();
 		outcome.Value.Should().Equal("a.md");
+		OriginWasAskedOnceAbout(_root);
 	}
 
 	// Its own settings list a file no config on disk does, so a list that comes from them shows.
-	private static Pipeline PipelineOver(string root, IOriginCheck? origin)
+	private Pipeline PipelineOver(string root, FixedOrigin? origin)
 	{
+		_origin = origin;
 		WorkshopConfig own = new(
 			1, 3,
 			new WorkshopLabels("workshop", "workshop:in-progress", "workshop:needs-info", "workshop:needs-human"), [], [],
@@ -295,6 +304,12 @@ public sealed class PipelineFilesToReadTests : IDisposable
 		return new Pipeline(
 			new JobFolders(root), own, Substitute.For<IIssueTracker>(), Substitute.For<IPullRequests>(),
 			new FixedTime(FixedTime.Noon), origin: origin);
+	}
+
+	// GitHub's main was asked for once, about the main checkout at this root and with the caller's own token.
+	private void OriginWasAskedOnceAbout(string root)
+	{
+		_origin!.Calls.Should().Equal((root, TestContext.Current.CancellationToken));
 	}
 
 	// A pipeline whose config on disk holds this text, which is GitHub's.

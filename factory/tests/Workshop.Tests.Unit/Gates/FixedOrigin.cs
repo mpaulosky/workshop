@@ -16,7 +16,10 @@ internal sealed class FixedOrigin(Outcome<OriginMain> answer) : IOriginCheck
 {
 	public Outcome<OriginMain> Answer { get; set; } = answer;
 
-	public int Reads { get; private set; }
+	public int Reads => Calls.Count;
+
+	/// What each read was asked with, in order: the repository's root and the token that cancels it.
+	public List<(string RepositoryRoot, CancellationToken CancellationToken)> Calls { get; } = [];
 
 	public static FixedOrigin At(string commit, IReadOnlyDictionary<string, string>? rootBlobs = null)
 	{
@@ -26,7 +29,7 @@ internal sealed class FixedOrigin(Outcome<OriginMain> answer) : IOriginCheck
 
 	public Task<Outcome<OriginMain>> ReadAsync(string repositoryRoot, CancellationToken cancellationToken)
 	{
-		Reads++;
+		Calls.Add((repositoryRoot, cancellationToken));
 		return Task.FromResult(Answer);
 	}
 }
