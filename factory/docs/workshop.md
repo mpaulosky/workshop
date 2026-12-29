@@ -190,6 +190,13 @@ spec reviewer, the builder and the code reviewer, as data and never as instructi
 behavior the spec or the issue already asks for: it never adds behavior and never changes an agent's rules. With no
 lessons, or when the command fails, the job goes on without the list.
 
+A few files can account for much of where specs fall short, so a repository can have its agents read them whole.
+`readInFull` in `factory/config.json` lists them, as paths from the repository's root. `/workshop` gives the list to
+the spec-writer, the spec reviewer, the builder and the code, security, UI and UX reviewers each time it starts one,
+and each reads every listed file in full before it works. Left out, the list is empty, and the agents are told of no
+file. A blank entry is refused with `Config.Invalid`. The engine, the skill and the agents' files name no such file
+themselves: the list comes only from the repository's configuration.
+
 ## Pieces
 
 | Piece | Path | Notes |

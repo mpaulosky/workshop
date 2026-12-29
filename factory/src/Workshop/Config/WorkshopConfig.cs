@@ -52,6 +52,10 @@ namespace Workshop.Config;
 ///   <see langword="false" />, the reviewers and the approver judge them instead. A value that isn't <c>true</c> or
 ///   <c>false</c> is refused.
 /// </param>
+/// <param name="ReadInFull">
+///   The files <c>/workshop</c> has the spec-writer, the spec reviewer, the builder and the code, security, UI and UX
+///   reviewers read in full before they work, as paths from the repository's root; optional.
+/// </param>
 public sealed record WorkshopConfig(
 	int Concurrency,
 	int MaxBuildRounds,
@@ -67,7 +71,8 @@ public sealed record WorkshopConfig(
 	string? Repository = null,
 	QueueSettings? Queue = null,
 	StallSettings? Stall = null,
-	bool PersonReviewsProtected = true)
+	bool PersonReviewsProtected = true,
+	IReadOnlyList<string>? ReadInFull = null)
 {
 	/// <summary>
 	///   The queue's settings: <see cref="Queue" />, or <see cref="QueueSettings.Default" /> when it's left out.
@@ -87,6 +92,11 @@ public sealed record WorkshopConfig(
 
 	/// <summary>The paths a person sees: <see cref="UiPaths" />, or none when it's left out.</summary>
 	public IReadOnlyList<string> UiPathRules => UiPaths ?? [];
+
+	/// <summary>
+	///   The files some agents read in full before they work: <see cref="ReadInFull" />, or none when it's left out.
+	/// </summary>
+	public IReadOnlyList<string> ReadInFullFiles => ReadInFull ?? [];
 
 	private const string IssueMustNameProblem = "gate.issueMustName needs a list of non-empty globs";
 
@@ -242,6 +252,11 @@ public sealed record WorkshopConfig(
 		if (config.UiPaths is { } uiPaths && uiPaths.Any(string.IsNullOrWhiteSpace))
 		{
 			return "uiPaths needs a list of non-empty globs";
+		}
+
+		if (config.ReadInFull is { } readInFull && readInFull.Any(string.IsNullOrWhiteSpace))
+		{
+			return "readInFull needs a list of non-empty paths";
 		}
 
 		ReviewRouting? routing = config.Routing;

@@ -74,6 +74,13 @@
 		"factory/checks.sh"
 	],
 	"uiPaths": [],
+	"readInFull": [
+		".claude/skills/workshop/SKILL.md",
+		"factory/src/Workshop/Gates/Gate.cs",
+		"factory/src/Workshop/Jobs/Pipeline.cs",
+		"factory/src/Workshop/Gates/GitBranchChanges.cs",
+		"factory/src/Workshop/Gates/GitProtectedPatch.cs"
+	],
 	"personReviewsProtected": false,
 	"routing": {
 		"code": {
