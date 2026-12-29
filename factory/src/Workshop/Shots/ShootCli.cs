@@ -46,7 +46,10 @@ public sealed class ShootCli(
 	/// </summary>
 	/// <param name="args">The issue number.</param>
 	/// <param name="cancellationToken">Stops the run.</param>
-	/// <returns>0 when it shot the pages or had none to shoot, 1 when it failed, 2 when the arguments were wrong.</returns>
+	/// <returns>
+	///   0 when it shot the pages or had none to shoot; 1 when it failed, or when the shots folder, or one between the
+	///   repository root and it, is a link; 2 when the arguments were wrong.
+	/// </returns>
 	public async Task<int> RunAsync(IReadOnlyList<string> args, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(args);
@@ -64,6 +67,13 @@ public sealed class ShootCli(
 		{
 			return await RefuseAsync("Shoot.NoWorktree", $"There's no worktree at {worktree}.", cancellationToken)
 				.ConfigureAwait(false);
+		}
+
+		Outcome<bool> writable = folders.CheckFolder(folder.ShotsFolder);
+		if (writable.ErrorCode is string linked)
+		{
+			// A failed outcome always has both.
+			return await RefuseAsync(linked, writable.Message!, cancellationToken).ConfigureAwait(false);
 		}
 
 		// Shots from an earlier round must never outlive a run, so the reviewer sees only this head's.

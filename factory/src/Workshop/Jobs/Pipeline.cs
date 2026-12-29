@@ -157,7 +157,9 @@ public sealed class Pipeline(
 	/// <param name="cancellationToken">Cancels the call to GitHub.</param>
 	/// <param name="track">Who builds it.</param>
 	/// <returns>
-	///   The new job, or <c>Job.AlreadyExists</c> (an issue gets one job, ever) or GitHub's failure, with no job started.
+	///   The new job, or <c>Job.AlreadyExists</c> (an issue gets one job, ever), <c>JobFile.Unwritable</c> when the job's
+	///   folder, or one between the repository root and it, is a link, or GitHub's failure, with no job started. A linked
+	///   folder is refused before GitHub changes.
 	/// </returns>
 	public async Task<Outcome<Job>> StartAsync(
 		int issue,
@@ -166,6 +168,11 @@ public sealed class Pipeline(
 		JobTrack track = JobTrack.Workshop)
 	{
 		CommentWarning = null;
+		if (folders.Refusal<Job>(folders.For(issue).Path) is Outcome<Job> linked)
+		{
+			return linked;
+		}
+
 		if (folders.For(issue).ReadJob().ErrorCode != "Job.NotFound")
 		{
 			return Outcome<Job>.Fail("Job.AlreadyExists", $"There's already a job for issue {issue}.");
@@ -191,10 +198,16 @@ public sealed class Pipeline(
 	/// <param name="issue">The job's issue.</param>
 	/// <returns>
 	///   The holder, the job itself again when it already held the turn; or <c>Job.NotFound</c>, <c>Turn.Busy</c>
-	///   naming the job that holds it and since when, or <c>Turn.Unreadable</c>.
+	///   naming the job that holds it and since when, <c>Turn.Unreadable</c>, or <c>JobFile.Unwritable</c> when
+	///   <c>factory</c> or <c>factory/jobs</c> is a link, which is asked before the job is looked for.
 	/// </returns>
 	public Outcome<TurnHolder> TakeTurn(int issue)
 	{
+		if (folders.Refusal<TurnHolder>(folders.Root) is Outcome<TurnHolder> linked)
+		{
+			return linked;
+		}
+
 		Outcome<Job> job = folders.For(issue).ReadJob();
 		return job.ErrorCode is string code
 			? Outcome<TurnHolder>.Fail(code, job.Message ?? string.Empty)
@@ -208,10 +221,16 @@ public sealed class Pipeline(
 	/// <param name="force">Whether to release it whoever holds it, for a run that lost the session holding it.</param>
 	/// <returns>
 	///   The issue that held it, 0 when a forced release found none it could read; or <c>Turn.NotHeld</c> or
-	///   <c>Turn.Unreadable</c>, unforced.
+	///   <c>Turn.Unreadable</c>, unforced; or <c>JobFile.Unwritable</c>, forced or not, when <c>factory</c> or
+	///   <c>factory/jobs</c> is a link.
 	/// </returns>
 	public Outcome<int> ReleaseTurn(int issue, bool force)
 	{
+		if (folders.Refusal<int>(folders.Root) is Outcome<int> linked)
+		{
+			return linked;
+		}
+
 		return CheckoutTurn.Release(folders.TurnPath, issue, force);
 	}
 
@@ -241,7 +260,10 @@ public sealed class Pipeline(
 	/// <param name="issue">The job's issue.</param>
 	/// <param name="role"><c>intake</c>, <c>approver</c>, or a reviewer's name.</param>
 	/// <param name="answer">The agent's whole answer.</param>
-	/// <returns>The saved file's name, or the read job's or the answer's failure, with nothing written.</returns>
+	/// <returns>
+	///   The saved file's name, or the read job's or the answer's failure, or <c>JobFile.Unwritable</c> when the job's
+	///   folder, or one between the repository root and it, is a link, with nothing written.
+	/// </returns>
 	public Outcome<string> SaveAnswer(int issue, string role, string answer)
 	{
 		return SavedName(WriteAnswer(issue, role, answer));
@@ -256,7 +278,10 @@ public sealed class Pipeline(
 	/// <param name="role"><c>intake</c>, <c>approver</c>, or a reviewer's name.</param>
 	/// <param name="answer">The agent's whole answer.</param>
 	/// <param name="cancellationToken">Cancels the wait for the list's lock.</param>
-	/// <returns>The saved file's name, or the read job's or the answer's failure, with nothing written.</returns>
+	/// <returns>
+	///   The saved file's name, or the read job's or the answer's failure, or <c>JobFile.Unwritable</c> when the job's
+	///   folder, or one between the repository root and it, is a link, with nothing written.
+	/// </returns>
 	public async Task<Outcome<string>> SaveAnswerAsync(
 		int issue, string role, string answer, CancellationToken cancellationToken)
 	{
@@ -288,7 +313,8 @@ public sealed class Pipeline(
 	/// <param name="cancellationToken">Cancels the wait for the list's lock.</param>
 	/// <returns>
 	///   The lesson's text as the list held it, or <c>Lessons.NotFound</c>, <c>Lessons.Busy</c>,
-	///   <c>Lessons.LockDenied</c>, <c>JobFile.Unreadable</c> or <c>Lessons.NotWritten</c>, with the list unchanged.
+	///   <c>Lessons.LockDenied</c>, <c>JobFile.Unreadable</c>, <c>JobFile.Unwritable</c> (<c>factory</c> or
+	///   <c>factory/jobs</c> is a link) or <c>Lessons.NotWritten</c>, with the list unchanged.
 	/// </returns>
 	public Task<Outcome<string>> RemoveLessonAsync(string text, CancellationToken cancellationToken)
 	{
@@ -303,12 +329,18 @@ public sealed class Pipeline(
 	/// <param name="issue">The job's issue.</param>
 	/// <param name="questions">The questions' JSON, as the spec-writer gave it.</param>
 	/// <returns>
-	///   The saved file's name, <c>research-questions.json</c>, or the read job's or the questions' failure, with
+	///   The saved file's name, <c>research-questions.json</c>, or the read job's or the questions' failure, or
+	///   <c>JobFile.Unwritable</c> when the job's folder, or one between the repository root and it, is a link, with
 	///   nothing written.
 	/// </returns>
 	public Outcome<string> SaveResearch(int issue, string questions)
 	{
 		JobFolder folder = folders.For(issue);
+		if (folders.Refusal<string>(folder.Path) is Outcome<string> linked)
+		{
+			return linked;
+		}
+
 		Outcome<Job> job = folder.ReadJob();
 		if (job.Value is null)
 		{
@@ -336,11 +368,17 @@ public sealed class Pipeline(
 	/// <param name="question">The question's JSON, as the lead gave it.</param>
 	/// <returns>
 	///   The saved file's name, <c>question.json</c>, or the read job's or the question's failure, or
-	///   <c>JobFile.Unwritable</c> when the file can't be opened or written, with nothing written.
+	///   <c>JobFile.Unwritable</c> when the file can't be opened or written, or the job's folder, or one between the
+	///   repository root and it, is a link, with nothing written.
 	/// </returns>
 	public Outcome<string> SaveQuestion(int issue, string question)
 	{
 		JobFolder folder = folders.For(issue);
+		if (folders.Refusal<string>(folder.Path) is Outcome<string> linked)
+		{
+			return linked;
+		}
+
 		Outcome<Job> job = folder.ReadJob();
 		if (job.Value is null)
 		{
@@ -544,7 +582,8 @@ public sealed class Pipeline(
 	/// <param name="cancellationToken">Cancels a wait for the job's lock.</param>
 	/// <returns>
 	///   The stopped job, or <c>Job.NotFound</c>, <c>JobFile.Unreadable</c>, <c>Job.NoteRequired</c>,
-	///   <c>Job.Finished</c>, <c>Job.Busy</c> or <c>Job.LockDenied</c>, with nothing written.
+	///   <c>Job.Finished</c>, <c>Job.Busy</c>, <c>Job.LockDenied</c> or <c>JobFile.Unwritable</c> (a linked folder), with
+	///   nothing written.
 	/// </returns>
 	public async Task<Outcome<Job>> StopAsync(int issue, string? note, CancellationToken cancellationToken)
 	{
@@ -566,7 +605,8 @@ public sealed class Pipeline(
 	/// <param name="cancellationToken">Cancels a wait for the job's lock.</param>
 	/// <returns>
 	///   The resumed job, or <c>Job.NotFound</c>, <c>JobFile.Unreadable</c>, <c>Job.NoteRequired</c>,
-	///   <c>Job.NotStopped</c>, <c>Job.Busy</c> or <c>Job.LockDenied</c>, with nothing written.
+	///   <c>Job.NotStopped</c>, <c>Job.Busy</c>, <c>Job.LockDenied</c> or <c>JobFile.Unwritable</c> (a linked folder),
+	///   with nothing written.
 	/// </returns>
 	public async Task<Outcome<Job>> ResumeAsync(int issue, string? note, CancellationToken cancellationToken)
 	{
@@ -642,11 +682,11 @@ public sealed class Pipeline(
 	///   on GitHub, resumed since or not. <c>Job.MovedMeanwhile</c> refuses every move but one to Escalated or
 	///   Rejected when another command moved the job meanwhile, with no stop: its Stage or its history differs from
 	///   the first read's, and the issue then keeps the label of the Stage the job is at now. <c>Job.Busy</c> (a
-	///   <c>job.lock</c> that never frees),
-	///   <c>Job.LockDenied</c> (one that can't be opened for lack of permission) and <c>JobFile.Unreadable</c> (a
-	///   <c>job.json</c> that can't be read again) refuse a move whose save can't be made. Each of the four, once the
-	///   issue's label has changed, puts the Stage's own label back, with a line in <see cref="CommentWarning" /> when
-	///   GitHub refuses that, and keeps the job's question.
+	///   <c>job.lock</c> that never frees), <c>Job.LockDenied</c> (one that is a link or can't be opened for lack of
+	///   permission), <c>JobFile.Unreadable</c> (a <c>job.json</c> that can't be read again) and
+	///   <c>JobFile.Unwritable</c> (the job's folder, the ending round's or one above them is a link) refuse a move
+	///   whose save can't be made. Each of the five, once the issue's label has changed, puts the Stage's own label back,
+	///   with a line in <see cref="CommentWarning" /> when GitHub refuses that, and keeps the job's question.
 	/// </returns>
 	public async Task<Outcome<Job>> MoveAsync(
 		int issue,
@@ -807,6 +847,11 @@ public sealed class Pipeline(
 
 				if (checkedMove.Stage == JobStage.Build && checkedMove.Round > job.Round && job.Round > 0)
 				{
+					if (folders.Refusal<Job>(folder.RoundFolder(job.Round)) is Outcome<Job> linked)
+					{
+						return linked;
+					}
+
 					folder.ArchiveRound(job.Round);
 				}
 
@@ -1048,10 +1093,19 @@ public sealed class Pipeline(
 	///   says so in a comment on the issue, as <see cref="StartAsync" /> does.
 	/// </summary>
 	/// <param name="cancellationToken">Cancels a call to GitHub.</param>
-	/// <returns>The new job, or <c>Queue.Full</c>, <c>Queue.Empty</c> or GitHub's failure, with no job started.</returns>
+	/// <returns>
+	///   The new job, or <c>Queue.Full</c>, <c>Queue.Empty</c>, <c>JobFile.Unwritable</c> when the new job's folder, or
+	///   one between the repository root and it, is a link, or GitHub's failure, with no job started. A linked folder is
+	///   refused before GitHub changes.
+	/// </returns>
 	public async Task<Outcome<Job>> NextAsync(CancellationToken cancellationToken)
 	{
 		CommentWarning = null;
+		if (folders.Refusal<Job>(folders.Root) is Outcome<Job> linked)
+		{
+			return linked;
+		}
+
 		IReadOnlyList<Job> jobs = folders.ListJobs();
 		int active = jobs.Count(job => job.IsActive);
 		if (active >= config.Concurrency)
@@ -1080,6 +1134,11 @@ public sealed class Pipeline(
 		{
 			return Outcome<Job>.Fail(
 				"Queue.Empty", EmptyQueueMessage(queue, started, unstarted.Count, skipped, withoutMilestone));
+		}
+
+		if (folders.Refusal<Job>(folders.For(oldest.Number).Path) is Outcome<Job> linkedJob)
+		{
+			return linkedJob;
 		}
 
 		// Added before the queue label is removed, so a failure between the two never leaves the issue with neither. No
@@ -1129,8 +1188,9 @@ public sealed class Pipeline(
 	///   <c>Job.Stopped</c> for a job its person stopped, before the merge or while it read the checks, resumed since or
 	///   not; <c>Job.NoGoAhead</c> for one stopped earlier with no go-ahead since; and <c>JobFile.Unreadable</c> for a
 	///   <c>job.json</c> that can't be read right before the squash-merge. A save that can't be made after the
-	///   squash-merge fails with <c>Job.Busy</c>, <c>Job.LockDenied</c> or <c>JobFile.Unreadable</c> and leaves the
-	///   pull request merged: the message names it, and <c>job.cs sync</c> ends the job.
+	///   squash-merge fails with <c>Job.Busy</c>, <c>Job.LockDenied</c>, <c>JobFile.Unreadable</c> or
+	///   <c>JobFile.Unwritable</c> (a linked folder) and leaves the pull request merged: the message names it,
+	///   and <c>job.cs sync</c> ends the job.
 	/// </returns>
 	public async Task<Outcome<MergeResult>> MergeAsync(int issue, string head, CancellationToken cancellationToken)
 	{
@@ -1409,9 +1469,9 @@ public sealed class Pipeline(
 	/// <returns>
 	///   The jobs it ended, and the failure that stopped it, if one did. A job it couldn't end is left as it was, for the
 	///   next run. A job whose save can't be made stops the sync with <c>Job.Busy</c> (a <c>job.lock</c> that never
-	///   frees), <c>Job.LockDenied</c> (one that can't be opened for lack of permission) or
-	///   <c>JobFile.Unreadable</c>: it isn't listed as ended and stays at its Stage for the next run, with the
-	///   label the sync removed left off, since its pull request is merged.
+	///   frees), <c>Job.LockDenied</c> (one that is a link or can't be opened for lack of permission),
+	///   <c>JobFile.Unreadable</c> or <c>JobFile.Unwritable</c> (a linked folder): it isn't listed as ended and stays at
+	///   its Stage for the next run, with the label the sync removed left off, since its pull request is merged.
 	/// </returns>
 	public async Task<SyncResult> SyncAsync(CancellationToken cancellationToken)
 	{
@@ -1700,6 +1760,11 @@ public sealed class Pipeline(
 	private Outcome<AgentAnswerFile> WriteAnswer(int issue, string role, string answer)
 	{
 		JobFolder folder = folders.For(issue);
+		if (folders.Refusal<AgentAnswerFile>(folder.Path) is Outcome<AgentAnswerFile> linked)
+		{
+			return linked;
+		}
+
 		Outcome<Job> job = folder.ReadJob();
 		if (job.Value is null)
 		{
@@ -1735,18 +1800,34 @@ public sealed class Pipeline(
 	// Saves an existing job: takes its lock, reads job.json again and writes what the change makes of it, so a stop
 	// another command saved meanwhile is seen and kept. The lock, job.lock in the job's folder, is held only for that
 	// file work, never during a call to GitHub, and the operating system frees it when its holder ends. A refused
-	// change, a job that can't be read again, a lock that never frees (Job.Busy) and one that can't be opened for lack
-	// of permission (Job.LockDenied, refused at once, since waiting gives no permission) write nothing. Once the job
-	// is saved, a job that moved, merged, ended or resumed has its question deleted by the caller, so the board stops
-	// showing it.
+	// change, a job that can't be read again, a lock that never frees (Job.Busy) and one that is a link or can't be
+	// opened for lack of permission (Job.LockDenied, refused at once, since waiting changes neither) write nothing. So
+	// does a job's folder that is a link, or in one (JobFile.Unwritable, refused at once before the lock is made). Once
+	// the job is saved, a job that moved, merged, ended or resumed has its question deleted by the caller, so the board
+	// stops showing it.
 	private async Task<Outcome<Job>> SaveUnderLockAsync(
 		int issue, Func<Job, Outcome<Job>> change, CancellationToken cancellationToken)
 	{
 		JobFolder folder = folders.For(issue);
+		if (folders.Refusal<Job>(folder.Path) is Outcome<Job> linked)
+		{
+			return linked;
+		}
+
+		string path = Path.Combine(folder.Path, "job.lock");
 		FileStream? held;
 		try
 		{
-			held = await TakeLockAsync(folder, cancellationToken).ConfigureAwait(false);
+			held = await TakeLockAsync(path, cancellationToken).ConfigureAwait(false);
+		}
+		catch (UnauthorizedAccessException) when (JobJson.IsLink(path))
+		{
+			return Outcome<Job>.Fail(
+				"Job.LockDenied",
+				string.Create(
+					CultureInfo.InvariantCulture,
+					$"Job {issue}'s job.lock isn't opened, so job.json wasn't written: {WorktreeGit.Shown(path)} is a link, ")
+				+ "so remove it, then run it again.");
 		}
 		catch (UnauthorizedAccessException)
 		{
@@ -1755,7 +1836,7 @@ public sealed class Pipeline(
 				string.Create(
 					CultureInfo.InvariantCulture,
 					$"Job {issue}'s job.lock can't be opened, since permission to it is missing, so job.json wasn't "
-					+ $"written: give {Path.Combine(folder.Path, "job.lock")} back to the user that runs job.cs."));
+					+ $"written: give {path} back to the user that runs job.cs."));
 		}
 
 		if (held is null)
@@ -1786,18 +1867,17 @@ public sealed class Pipeline(
 	}
 
 	// Opens the job's lock for this command alone, trying again while another holds it; null when it never frees. A
-	// lock that can't be opened for lack of permission isn't a busy one and never frees by waiting, so its
-	// UnauthorizedAccessException, which is no IOException, leaves at once: SaveUnderLockAsync turns it into
+	// lock that is a link, or that can't be opened for lack of permission, isn't a busy one and never frees by waiting,
+	// so its UnauthorizedAccessException, which is no IOException, leaves at once: SaveUnderLockAsync turns it into
 	// Job.LockDenied, so the caller still undoes or reports what it did on GitHub.
-	private async Task<FileStream?> TakeLockAsync(JobFolder folder, CancellationToken cancellationToken)
+	private async Task<FileStream?> TakeLockAsync(string path, CancellationToken cancellationToken)
 	{
 		Func<TimeSpan, CancellationToken, Task> wait = delay ?? Task.Delay;
-		string path = Path.Combine(folder.Path, "job.lock");
 		for (int waits = 0; ; waits++)
 		{
 			try
 			{
-				return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+				return JobJson.OpenLock(path);
 			}
 			catch (IOException) when (waits < LockWaits)
 			{

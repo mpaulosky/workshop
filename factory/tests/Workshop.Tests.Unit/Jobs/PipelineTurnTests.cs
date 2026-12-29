@@ -194,6 +194,78 @@ public sealed class PipelineTurnTests : IDisposable
 		pipeline.TakeTurn(42).Value.Should().Be(new TurnHolder(42, FixedTime.Noon));
 	}
 
+	[Theory]
+	[InlineData("take", "factory", true)]
+	[InlineData("take", "factory/jobs", true)]
+	[InlineData("take", "factory/jobs", false)]
+	[InlineData("release", "factory", true)]
+	[InlineData("release", "factory/jobs", true)]
+	[InlineData("forced release by another job", "factory", true)]
+	[InlineData("forced release by another job", "factory/jobs", true)]
+	[InlineData("forced release of an unreadable turn", "factory", true)]
+	[InlineData("forced release of an unreadable turn", "factory/jobs", true)]
+	public void ChangeTurn_LinkedJobsFolder_IsRefusedAndLeavesTheTurn(string change, string linked, bool targetExists)
+	{
+		// Arrange
+		Pipeline pipeline = At(FixedTime.Noon);
+		switch (change)
+		{
+			case "take":
+				break;
+			case "forced release of an unreadable turn":
+				File.WriteAllText(_jobs.TurnPath, "not json");
+				break;
+			default:
+				pipeline.TakeTurn(42).ErrorCode.Should().BeNull();
+				break;
+		}
+
+		string folder = Path.Combine(_folder.Path, linked);
+		string target = Path.Combine(_folder.Path, "elsewhere");
+		if (!targetExists)
+		{
+			Directory.Delete(folder, recursive: true);
+		}
+
+		_ = new LinkedFolder(folder, target, targetExists);
+		string[] before = LinkedFolder.Contents(_folder.Path);
+
+		// Act
+		(string? code, string? message) = change switch
+		{
+			"take" => Of(pipeline.TakeTurn(42)),
+			"release" => Of(pipeline.ReleaseTurn(42, force: false)),
+			_ => Of(pipeline.ReleaseTurn(43, force: true)),
+		};
+
+		// Assert
+		code.Should().Be("JobFile.Unwritable");
+		message.Should().Contain($"{folder} is a link");
+		LinkedFolder.Contents(_folder.Path).Should().Equal(before);
+		Path.Exists(target).Should().Be(targetExists);
+
+		static (string?, string?) Of<T>(Outcome<T> outcome) => (outcome.ErrorCode, outcome.Message);
+	}
+
+	[Theory]
+	[InlineData("pipe")]
+	[InlineData("pipe of mode 0444")]
+	[InlineData("link to a pipe")]
+	[InlineData("socket")]
+	[InlineData("link to itself")]
+	public async Task ShowTurn_NamedPipeAtTheTurn_IsUnreadableWithoutWaitingOnIt(string what)
+	{
+		// Arrange
+		await PlantedFiles.PipeAtAsync(_jobs.TurnPath, what, _folder.Path);
+
+		// Act
+		Outcome<TurnHolder?> shown = await PlantedFiles.WithinPipeWaitAsync(() => At(FixedTime.Noon).ShowTurn());
+
+		// Assert
+		shown.ErrorCode.Should().Be("Turn.Unreadable");
+		shown.Message.Should().StartWith($"{_jobs.TurnPath} can't be read: ");
+	}
+
 	private Pipeline At(DateTimeOffset now)
 	{
 		return new Pipeline(

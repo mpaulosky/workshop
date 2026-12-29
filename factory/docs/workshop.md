@@ -1208,7 +1208,9 @@ A damaged `question.json`, a folder in its place or a file that can't be opened,
 `JobFile.Unreadable`, so the board shows the job without a question. `job.cs ask` refuses to write over it with
 `JobFile.Unwritable` and leaves it as it was, though it replaces a file that opens but isn't a valid question. A move, a
 resume, a merge or a sync that can't delete it finishes all the same and warns in one line that names the file, which
-the person then removes by hand.
+the person then removes by hand. A `question.json` that isn't a plain file, such as a named pipe or a link to one,
+counts as one that can't be opened, and is never waited on. So does an empty one its user may not write, which can't be
+told from a named pipe: `job.cs ask` refuses it and doesn't replace it.
 
 The dashboard shows those questions in a **Needs you** panel above the board, the one that has waited longest first:
 the job, the question, and each option with its `say` text and a Copy button for it, the suggested one marked with its
