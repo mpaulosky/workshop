@@ -54,7 +54,9 @@ namespace Workshop.Config;
 /// </param>
 /// <param name="ReadInFull">
 ///   The files <c>/workshop</c> has the spec-writer, the spec reviewer, the builder and the code, security, UI and UX
-///   reviewers read in full before they work, as paths from the repository's root; optional.
+///   reviewers read in full before they work, as paths from the repository's root; optional. A blank entry is refused, and
+///   so is one that is rooted, has a <c>..</c> part, or holds a line break, a hidden character, <c>&lt;</c> or
+///   <c>&gt;</c>.
 /// </param>
 public sealed record WorkshopConfig(
 	int Concurrency,
@@ -259,6 +261,12 @@ public sealed record WorkshopConfig(
 			return "readInFull needs a list of non-empty paths";
 		}
 
+		if (config.ReadInFull is { } listed && !listed.All(IsSafeInPrompt))
+		{
+			return "readInFull needs paths inside the repository: none may be rooted, have a .. part, or hold a line break, "
+				+ "a hidden character, < or >";
+		}
+
 		ReviewRouting? routing = config.Routing;
 		string?[] models = routing?.Code is null
 			? []
@@ -287,6 +295,17 @@ public sealed record WorkshopConfig(
 		return FindSpecProblem(routing.Spec) ?? FindBrowserProblem(config.Browser)
 			?? (config.Dashboard is { Port: < 1024 or > 65535 } ? "dashboard needs port (1024 to 65535)" : null)
 			?? config.Ci?.FindProblem();
+	}
+
+	// An entry goes into an agent's prompt, on a line of its own between <files> and </files>: it may lead neither out of
+	// the repository nor out of that block. The checks are on its text alone, never on the disk.
+	private static bool IsSafeInPrompt(string file)
+	{
+		return !Path.IsPathRooted(file)
+			&& !file.Replace('\\', '/').Split('/').Contains("..")
+			&& !HiddenText.IsIn(file)
+			&& !file.Contains('<', StringComparison.Ordinal)
+			&& !file.Contains('>', StringComparison.Ordinal);
 	}
 
 	// An empty list would switch the rules off, and a folder without its slash would also match src.old/ or tests-data/.
