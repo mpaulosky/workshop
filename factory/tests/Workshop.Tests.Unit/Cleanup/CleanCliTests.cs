@@ -1914,7 +1914,8 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 		WorktreeGitTests.RecordingGit git = new(_git)
 		{
 			Always = new Dictionary<string, string>(StringComparer.Ordinal) { ["LC_ALL"] = "C" },
-			Answer = args => scripted is not null && IsLocalDelete(args) ? new CommandResult(0, string.Empty, scripted) : null,
+			Answer = args =>
+				scripted is not null && IsLocalDelete(args) ? new CommandResult(0, string.Empty, scripted) : null,
 			After = (args, result) =>
 			{
 				if (IsLocalDelete(args))
