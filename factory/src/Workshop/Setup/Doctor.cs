@@ -297,12 +297,13 @@ public sealed partial class Doctor(
 		try
 		{
 			baseline = File.Exists(path)
-				? JsonSerializer.Deserialize(File.ReadAllText(path), WorkshopJson.Default.TestBaseline)
+				? JsonSerializer.Deserialize(JobJson.ReadPlainText(path), WorkshopJson.Default.TestBaseline)
 				: null;
 		}
-		catch (JsonException)
+		catch (Exception exception) when (exception is JsonException or InvalidDataException)
 		{
-			// An unreadable baseline is as good as none: the Gate can't compare a branch's tests with it.
+			// An unreadable baseline, or one that isn't a plain file, is as good as none: the Gate can't compare a branch's
+			// tests with it.
 		}
 
 		return baseline switch

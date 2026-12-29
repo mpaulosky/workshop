@@ -40,7 +40,10 @@ public sealed class RouteCli(JobFolders jobs, ReviewRouting routing, TextWriter 
 	/// </summary>
 	/// <param name="args">The issue number.</param>
 	/// <param name="cancellationToken">Cancels the file reads and writes.</param>
-	/// <returns>0 when it was routed, 1 when its triage is missing or unreadable, 2 when the arguments were wrong.</returns>
+	/// <returns>
+	///   0 when it was routed; 1 when its triage is missing or unreadable, or when the job's folder, or one between the
+	///   repository root and it, is a link; 2 when the arguments were wrong.
+	/// </returns>
 	public async Task<int> RunAsync(IReadOnlyList<string> args, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(args);
@@ -53,6 +56,13 @@ public sealed class RouteCli(JobFolders jobs, ReviewRouting routing, TextWriter 
 		}
 
 		JobFolder folder = jobs.For(issue);
+		Outcome<bool> writable = jobs.CheckFolder(folder.Path);
+		if (writable.ErrorCode is string linked)
+		{
+			// A failed outcome always has both.
+			return await RefuseAsync(linked, writable.Message!, cancellationToken).ConfigureAwait(false);
+		}
+
 		Outcome<Intake> intake = folder.ReadIntake();
 		if (intake.Value is not Intake read)
 		{

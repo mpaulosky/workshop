@@ -29,6 +29,9 @@ internal static class JobJson
 
 	internal const string Unwritable = "JobFile.Unwritable";
 
+	// A plain file opens at once, so only a pipe put in its place takes this long.
+	private static readonly TimeSpan s_openLimit = TimeSpan.FromSeconds(5);
+
 	// afterLook runs between the look that judged the file and its read.
 	internal static Outcome<T> Read<T>(string path, JsonTypeInfo<T> type, Action? afterLook = null)
 		where T : class
@@ -73,6 +76,25 @@ internal static class JobJson
 		return bytes.ToArray();
 	}
 
+	// What the read gives, or null when there's no such file or something that isn't a plain file stands in its place.
+	internal static T? ReadIfPlain<T>(string path, Func<string, T> read)
+		where T : class
+	{
+		try
+		{
+			return File.Exists(path) ? read(path) : null;
+		}
+		catch (InvalidDataException)
+		{
+			return null;
+		}
+	}
+
+	internal static string? ReadTextIfPlain(string path)
+	{
+		return ReadIfPlain(path, file => ReadPlainText(file));
+	}
+
 	// The read goes through the handle the look judged, so a file put at the name since isn't read.
 	private static FileStream OpenPlain(string path, Action? afterLook)
 	{
@@ -86,9 +108,8 @@ internal static class JobJson
 			}
 
 			afterLook?.Invoke();
-			FileStream file = judged is null
-				? new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)
-				: new FileStream(judged, FileAccess.Read);
+			judged ??= OpenToRead(path);
+			FileStream file = new(judged, FileAccess.Read);
 			judged = null; // The stream's to close now.
 			return file;
 		}
@@ -96,6 +117,36 @@ internal static class JobJson
 		{
 			judged?.Dispose();
 		}
+	}
+
+	// Opens a file its user may only read. The look couldn't open it, so a pipe may stand at its name by now, whose open
+	// waits for a writer: the open is given up on after a limit, on a thread that doesn't keep the process alive, and a
+	// handle it gives later is closed. A pipe that has a writer opens at once, so the handle is judged too.
+	private static SafeFileHandle OpenToRead(string path)
+	{
+		Task<SafeFileHandle> opening = Task.Factory.StartNew(
+			() => File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete),
+			CancellationToken.None,
+			TaskCreationOptions.LongRunning,
+			TaskScheduler.Default);
+		if (Task.WaitAny([opening], s_openLimit) < 0)
+		{
+			_ = opening.ContinueWith(
+				late => late.Result.Dispose(),
+				CancellationToken.None,
+				TaskContinuationOptions.OnlyOnRanToCompletion,
+				TaskScheduler.Default);
+			throw new InvalidDataException("It isn't a plain file: opening it takes too long.");
+		}
+
+		SafeFileHandle opened = opening.GetAwaiter().GetResult(); // Its own error, when it has one.
+		if (opened.Type != FileHandleType.RegularFile)
+		{
+			opened.Dispose();
+			throw new InvalidDataException("It isn't a plain file.");
+		}
+
+		return opened;
 	}
 
 	// Opened for reading and writing, though nothing is written: opening a pipe only to read it waits for a writer. The

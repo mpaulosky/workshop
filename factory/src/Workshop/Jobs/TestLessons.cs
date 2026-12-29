@@ -93,8 +93,8 @@ internal sealed class TestLessons(
 	/// <param name="texts">The lessons, each as <see cref="Clean" /> gave it.</param>
 	/// <param name="cancellationToken">Cancels the wait for the lock.</param>
 	/// <returns>
-	///   The list as it is now, or <c>Lessons.Busy</c>, <c>Lessons.LockDenied</c>, <c>JobFile.Unreadable</c> or
-	///   <c>Lessons.NotWritten</c>, with the list unchanged.
+	///   The list as it is now, or <c>Lessons.Busy</c>, <c>Lessons.LockDenied</c>, <c>JobFile.Unreadable</c>,
+	///   <c>JobFile.Unwritable</c> (a linked folder) or <c>Lessons.NotWritten</c>, with the list unchanged.
 	/// </returns>
 	internal Task<Outcome<IReadOnlyList<TestLesson>>> AddAsync(
 		int issue, IReadOnlyList<string> texts, CancellationToken cancellationToken)
@@ -136,7 +136,8 @@ internal sealed class TestLessons(
 	/// <param name="cancellationToken">Cancels the wait for the lock.</param>
 	/// <returns>
 	///   The lesson's text as the list held it, or <c>Lessons.NotFound</c>, <c>Lessons.Busy</c>,
-	///   <c>Lessons.LockDenied</c>, <c>JobFile.Unreadable</c> or <c>Lessons.NotWritten</c>, with the list unchanged.
+	///   <c>Lessons.LockDenied</c>, <c>JobFile.Unreadable</c>, <c>JobFile.Unwritable</c> (a linked folder) or
+	///   <c>Lessons.NotWritten</c>, with the list unchanged.
 	/// </returns>
 	internal Task<Outcome<string>> RemoveAsync(string text, CancellationToken cancellationToken)
 	{
@@ -167,6 +168,12 @@ internal sealed class TestLessons(
 	private async Task<Outcome<T>> UnderLockAsync<T>(
 		Func<IReadOnlyList<TestLesson>, Outcome<T>> change, CancellationToken cancellationToken)
 	{
+		// Asked before the folder or the lock is made, and never waited for: a linked folder frees nothing.
+		if (folders.Refusal<T>(folders.Root) is Outcome<T> linked)
+		{
+			return linked;
+		}
+
 		string path = folders.TestLessonsLockPath;
 		FileStream? held;
 		try

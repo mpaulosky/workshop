@@ -776,7 +776,8 @@ public sealed partial class Gate(
 	/// <param name="cancellationToken">Stops the run.</param>
 	/// <returns>
 	///   The count, and whether it was reused, or <c>Gate.OriginMismatch</c> or <c>Gate.OriginUnverified</c> as for a
-	///   job, <c>Gate.ChecksFailed</c>,
+	///   job, <c>Gate.ChecksFailed</c>, <c>JobFile.Unwritable</c> when a folder between the repository root and the count
+	///   is a link, so a count that passed or was reused isn't saved,
 	///   <c>Gate.GitFailed</c> when the folder can't be made, as for a <c>Gate</c> built without a scratch folder, or
 	///   the worktree can't be added, as in a checkout whose own config holds a conditional include or whose own
 	///   <c>config.worktree</c> holds any include (a plain one in <c>.git/config</c> stops nothing), or
@@ -788,6 +789,11 @@ public sealed partial class Gate(
 		Outcome<TestBaseline> counted = await CountMainAsync(cancellationToken).ConfigureAwait(false);
 		if (counted.Value is TestBaseline baseline)
 		{
+			if (folders.Refusal<TestBaseline>(folders.Root) is Outcome<TestBaseline> linked)
+			{
+				return linked;
+			}
+
 			folders.WriteBaseline(baseline);
 		}
 

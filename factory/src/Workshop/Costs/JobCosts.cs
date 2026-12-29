@@ -49,6 +49,13 @@ public sealed class JobCosts(string repositoryRoot, string projectsFolder, Price
 	/// <inheritdoc />
 	public async Task<Outcome<JobCost>> WriteAsync(int issue, CancellationToken cancellationToken)
 	{
+		JobFolders folders = new(repositoryRoot);
+		JobFolder folder = folders.For(issue);
+		if (folders.Refusal<JobCost>(folder.Path) is Outcome<JobCost> linked)
+		{
+			return linked;
+		}
+
 		string? reading = null;
 		try
 		{
@@ -67,7 +74,7 @@ public sealed class JobCosts(string repositoryRoot, string projectsFolder, Price
 
 			reading = null;
 			JobCost job = new(issue, runs.Sum(run => run.Usd), runs, [.. unpriced], mayBeTooLow);
-			new JobFolders(repositoryRoot).For(issue).WriteCost(job);
+			folder.WriteCost(job);
 			return Outcome<JobCost>.Ok(job);
 		}
 		catch (Exception exception) when (exception is not OperationCanceledException)

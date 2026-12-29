@@ -207,9 +207,18 @@
   way: a named pipe in its place is never waited on. `JobFolder.ReadTextFiles` leaves out every file that is a link, so
   the board never shows the text of a file outside the job's folder. `gate.log`, `gate.md`, `gate.json`,
   `factory/jobs/main-tests.log` and `factory/jobs/dashboard.html` aren't written when a folder between the repository
-  root and the file is a link. `gate.cs` then answers `JobFile.Unwritable`, `gate.cs --baseline` `Gate.ChecksFailed` and
-  `dashboard.cs` exits 1, each naming the folder. `job.lock` and `factory/jobs/test-lessons.lock` are never opened
-  through a link: one at either name is refused at once with `Job.LockDenied` or `Lessons.LockDenied`.
+  root and the file is a link. `gate.cs` then answers `JobFile.Unwritable`, a `gate.cs --baseline` whose checks failed
+  `Gate.ChecksFailed` and `dashboard.cs` exits 1, each naming the folder. `job.lock` and
+  `factory/jobs/test-lessons.lock` are never opened through a link: one at either name is refused at once with
+  `Job.LockDenied` or `Lessons.LockDenied`. Every other
+  write, move, delete and lock under `factory/jobs/` makes the same check first (`JobFolders.CheckFolder`) and is
+  refused with `JobFile.Unwritable`, naming the folder, with nothing changed where the link leads.
+  `JobFolder.ReadTextFiles` gives nothing when the job's folder, or one between the repository root and it, is a link. A
+  link at `gate.log`, `TestResults/summary.md` or `TestResults/flaky.tsv`, or a linked folder above one of them, counts
+  as no file, so the checks run again and no outside file's text is copied into `gate.log`, `gate.md` or `gate.json`.
+  `TestResults/summary.md`, `TestResults/flaky.tsv` and the `main-tests.json` that `doctor.cs` reads are read the same
+  way, and one that isn't a plain file counts as none. A file its user may not write that is swapped for a named pipe
+  after the look is refused, and never waited on for ever.
 - `job.cs lessons` shows the test gaps reviews found, kept over all jobs in `factory/jobs/test-lessons.json`
   (`TestLessons`, through `Pipeline`): `{ "lessons": [ { "text", "jobs", "lastAdded" } ] }`, where `jobs` holds each
   job's issue once and `lastAdded` is when the last one was added. A finding in the `code` reviewer's answer may carry a
@@ -233,6 +242,8 @@
   `job.cs lessons --remove <text>` takes out the one lesson with that text and prints `REMOVED <text>`, as the list held
   it. A failure of either command is a refusal, on stderr with exit code 1 and the list unchanged: `JobFile.Unreadable`
   for both, and for a removal also `Lessons.NotFound` (no lesson with that text) and the lock's and the write's codes.
+  With `factory` or `factory/jobs` a link, `job.cs lessons --remove` is refused at once with `JobFile.Unwritable`,
+  naming the folder, and neither the list nor the lock is touched.
 - `job.cs turn take <issue>`, `job.cs turn release <issue> [--force]` and `job.cs turn show` hold the checkout turn,
   `factory/jobs/turn.json` (`CheckoutTurn`, through `Pipeline.TakeTurn`, `ReleaseTurn` and `ShowTurn`), which the
   lead of a `/workshop run --team` takes around every step that changes the main checkout, so a second run can't
@@ -242,7 +253,9 @@
   <issue>`; the others are refused with `Turn.Busy`, naming the holder and since when, and the holder taking it again
   keeps it from when it first did. An issue with no job is refused with `Job.NotFound`. `release` by any other job is
   refused with `Turn.NotHeld`, and `--force` releases it whoever holds it, for a turn an ended run left held; it
-  prints `RELEASED <holder>`. `show` prints `HELD <issue> <since>` or `FREE`. A file it can't read is
+  prints `RELEASED <holder>`. With `factory` or `factory/jobs` a link, `take` and `release`, forced or not, are refused
+  with `JobFile.Unwritable`, naming the folder, and `turn.json` is neither made nor deleted.
+  `show` prints `HELD <issue> <since>` or `FREE`. A file it can't read is
   `Turn.Unreadable` until a forced release. A reader waits up to a second for a file the taker hasn't written yet.
   `Print` takes a missing value as a refusal, which an `int` never is, so `JobCli` prints a release by its code.
 - `job.cs merge <issue>` needs the commit to merge, and prints the usage without one:
@@ -294,7 +307,10 @@
   `delay`, then `Job.Busy`; one that is a link or can't be opened for lack of permission is refused at once with
   `Job.LockDenied`, never waited for, and takes the same paths as `Job.Busy` below), reads `job.json` again and
   keeps the stops it finds; the lock is held only for that file work, never during a call to GitHub, and the
-  operating system frees it when its holder ends. A stop the second read
+  operating system frees it when its holder ends. With the job's folder, or one between the repository root and it, a
+  link, such a save is refused at once with `JobFile.Unwritable`, naming the folder, makes no lock and takes the same
+  paths as `Job.Busy`.
+  A stop the second read
   holds and the command's first read didn't, resumed since or not, refuses a move forward, a merge right before the
   squash-merge, a release, and a `--push` that only a go-ahead let through, saying to run the command again; a move
   to Escalated or Rejected, and what GitHub already did, are still saved. That second read also
@@ -366,8 +382,8 @@
   - the Gate's `Gate.NoWorktree`, `Gate.NotJobBranch` (the worktree, not the branch), `Gate.DirtyWorktree`,
     `Gate.BuildFileAbove`, `Gate.ProtectedPath`, `Gate.KindViolation`, `Gate.ReceivedSnapshot`, `Gate.SnapshotChanged`,
     `Gate.LongLine`, `Gate.NotMeasured` and `Gate.LowCoverage`, and the log that a failed `checks.sh` on main names;
-  - the refusal of a linked folder above `gate.log`, `main-tests.log` or `dashboard.html` (the folder), and those of a
-    linked `job.lock` or `test-lessons.lock` (the lock);
+  - the refusal of a linked folder above any file under `factory/jobs/` (the folder), and those of a linked `job.lock`
+    or `test-lessons.lock` (the lock);
   - the retro's line that says the total is incomplete (each model's name), and its lines under `## Follow-ups by file`
     (each file's path);
   - `clean.cs`'s `KEPT local <branch>: checked out at <path>, outside .worktrees/` and `REMOVED worktree <path>`.
@@ -501,7 +517,9 @@
   writes `gate.json` and `gate.log` to `factory/jobs/<issue>/`, with `gate.md`, a copy of the run's
   `TestResults/summary.md`, whenever the checks wrote one. It deletes an earlier `gate.json` and `gate.md` first, and
   keeps a copy of each run's three files in `gates/<k>/`, numbered from 1, so a later run never hides an earlier
-  failure. It doesn't run `checks.sh` again when the last `gate.json` passed, held nothing and listed no
+  failure. A number that anything in `gates/` has, a link that leads nowhere or a plain file included, is never used
+  again: the copy goes under the number after the highest one.
+  It doesn't run `checks.sh` again when the last `gate.json` passed, held nothing and listed no
   `protectedChanged`, at the worktree's clean head, against the same GitHub `main` (`main`) and the same `intake.json`
   bytes (`intake`, their SHA-256), with `--merge` only after a `--merge` run (`merge`): it takes that run's `gate.log`
   as the checks' output, judges every other rule afresh, writes `checksFrom`, and prints `REUSED <issue> checks from
@@ -606,7 +624,9 @@
   above the baseline's folder, and could restore other packages: <paths>. Remove each, then count again.`), before
   the checks and after them. One planted and removed between those looks isn't caught: give `main`'s own a
   `<clear />` in its sources and its own `globalPackagesFolder`.
-  A failed count writes the checks' output to `factory/jobs/main-tests.log`.
+  A failed count writes the checks' output to `factory/jobs/main-tests.log`. With `factory` or `factory/jobs` a link, a
+  count that passed or is reused isn't saved, and `gate.cs --baseline` is refused with `JobFile.Unwritable`, naming the
+  folder.
   When a passed `--merge` run recorded the tree GitHub names for `main`, `gate.cs --baseline` saves that run's count
   for `main`'s commit without running the checks and prints `REUSED`; in every other case it counts. The origin check
   above still comes first, and refuses as before. The record is one line, `<tree> <count>`, in `workshop-tested-tree`
@@ -1114,7 +1134,9 @@
   with `Shoot.Failed`. `WorkshopConfig` refuses an entry without a control, a route starting with `/`, a hyphenated
   lowercase `state` or a width from 320 to 3840. It answers the requests a page makes only in
   Development (`DevelopmentRequests`, such as Blazor's hot-reload settings) with an empty 404, since the browser never
-  finishes them and a page would never reach network idle. Playwright installs its own Chromium on first
+  finishes them and a page would never reach network idle. With `shots/`, or a folder between the repository root and
+  it, a link, it deletes nothing, starts no app and exits 1 with `JobFile.Unwritable`.
+  Playwright installs its own Chromium on first
   use; where it can't download one, set `WORKSHOP_CHROMIUM` to a Chromium on the machine. Playwright for .NET needs
   reflection-based JSON, so `shoot.cs` turns it back on; the Workshop library stays source-generated.
 - `cost.cs` prices the transcripts of the agent runs `/workshop` named `#<issue> <role>`, found under Claude Code's
@@ -1130,6 +1152,8 @@
   but can't be opened still fails the cost, also when it's a link that can't be followed (a loop, or a target in a
   folder that can't be searched). Two kinds of file can't be told from a pipe, so they are skipped and marked too: an
   empty file its user may not write, and a file its user may not write behind a link whose target's name isn't UTF-8.
+  With the job's folder, or one between the repository root and it, a link, `cost.json` isn't written, and the cost
+  fails with `JobFile.Unwritable`, naming the folder.
   `cost.cs --run <session id>` prices a session's own transcript (`projects/<repo>/<session>.jsonl`), the orchestrator
   of a `/workshop run`, and only prints it: it never reads the session's `subagents/` and leaves out any reply marked
   `isSidechain`, so no agent run is counted twice.
@@ -1326,7 +1350,9 @@
   such rules and none has that name, CodeQL's default setup off, and an unset hook path; the one value it changes is a
   `repository` that names another repository than `origin`, such as the Template an app was made from, which it rewrites
   to `origin`'s owner/name, leaving the rest of the file as written, before checking that name is trusted. It exits 1
-  while anything is `MISSING`; a call gh can't make is `UNKNOWN`. `Doctor` (`factory/src/Workshop/Setup/`) makes the
+  while anything is `MISSING`; a call gh can't make is `UNKNOWN`. A `main-tests.json` that isn't a plain file, such as a
+  named pipe, counts as no test baseline and is never waited on.
+  `Doctor` (`factory/src/Workshop/Setup/`) makes the
   checks and `DoctorCli` prints; its tests script git and gh. `apply.sh` runs it from its own clone at the end
   (`--setup-github` adds `--fix`).
 - `route.cs <issue>` reads intake's `kind`, `risk` and `surfaces` and writes `route.json`: the spec-writer's model
@@ -1337,7 +1363,8 @@
   branch changed or a `humanPaths` file it touched adds the security reviewer, whatever `noPersonReview` says, and a
   `uiPaths` file adds the UX and UI
   reviewers, so `/workshop` runs it again at Review. `Router` makes every choice; `RouteCli`
-  refuses an intake without all three with `Route.BadIntake`.
+  refuses an intake without all three with `Route.BadIntake`. With the job's folder, or one between the repository root
+  and it, a link, it writes nothing, prints no route and exits 1 with `JobFile.Unwritable`.
 - The engine (`factory/src`, `factory/tests/Workshop.Tests.Unit`, `factory/bin`) is meant to be the same bytes in every
   repository that runs the Workshop: what differs between them goes in `factory/config.json`, and its files carry the
   header with `Solution Name : Workshop`. Don't name this app's paths or pages in it. A test that reads this
