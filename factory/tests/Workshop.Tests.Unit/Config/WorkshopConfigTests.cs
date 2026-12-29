@@ -616,6 +616,9 @@ public sealed class WorkshopConfigTests : IDisposable
 	[InlineData("[\"docs/a.md\"]", "docs/a.md")]
 	[InlineData("[\"docs/b.md\", \"a.md\"]", "docs/b.md", "a.md")]
 	[InlineData("[\" b.md \", \"a.md\", \"a.md\"]", " b.md ", "a.md", "a.md")]
+	[InlineData(
+		"""["docs/a..b.md", "..docs/c.md", "docs\\d.md", "docs/é.md"]""",
+		"docs/a..b.md", "..docs/c.md", @"docs\d.md", "docs/é.md")]
 	public void Load_ReadInFullSetOrLeftOut_GivesItsFiles(string? files, params string[] expected)
 	{
 		// Arrange
@@ -629,6 +632,8 @@ public sealed class WorkshopConfigTests : IDisposable
 		outcome.Value!.ReadInFullFiles.Should().Equal(expected);
 	}
 
+	// An entry goes into an agent's prompt, so none may lead out of the repository or out of the <files> block. Each bad
+	// path breaks one rule only, and its hidden characters stay JSON escapes, so this file holds none.
 	[Theory]
 	[InlineData("[\"\"]")]
 	[InlineData("[\" \"]")]
@@ -637,6 +642,29 @@ public sealed class WorkshopConfigTests : IDisposable
 	[InlineData("\"a.md\"")]
 	[InlineData("true")]
 	[InlineData("[1]")]
+	[InlineData("""["/etc/a.md"]""")]
+	[InlineData("""["../a.md"]""")]
+	[InlineData("""["docs/../../a.md"]""")]
+	[InlineData("""["docs/.."]""")]
+	[InlineData("""["docs\\..\\a.md"]""")]
+	[InlineData("""["a.md\nb.md"]""")]
+	[InlineData("""["\na.md"]""")]
+	[InlineData("""["a.md\n"]""")]
+	[InlineData("""["a\u2028b.md"]""")]
+	[InlineData("""["a\u200Bb.md"]""")]
+	[InlineData("""["a\uDB40\uDC41b.md"]""")]
+	[InlineData("""["a<b.md"]""")]
+	[InlineData("""["a>b.md"]""")]
+	[InlineData("""["a.md", "/etc/b.md"]""")]
+	[InlineData("""["a.md", "../b.md"]""")]
+	[InlineData("""["a.md", "b\nc.md"]""")]
+	[InlineData("""["a.md", "b<c.md"]""")]
+	[InlineData("""["a.md", "b>c.md"]""")]
+	[InlineData("""["/etc/a.md", "b.md"]""")]
+	[InlineData("""["../a.md", "b.md"]""")]
+	[InlineData("""["a\nb.md", "c.md"]""")]
+	[InlineData("""["a<b.md", "c.md"]""")]
+	[InlineData("""["a>b.md", "c.md"]""")]
 	public void Load_ReadInFullNotAListOfPaths_FailsNamingIt(string files)
 	{
 		// Arrange
