@@ -29,6 +29,15 @@ public sealed class DashboardCliTests : IDisposable
 {
 	private const string Repository = "Auth0-Management";
 
+	// More than the socket buffers of both ends hold, so a client that sends it whole waits for the server to read it.
+	private const int LargeBody = 32 * 1024 * 1024;
+
+	// Ends a chunked body.
+	private static ReadOnlySpan<byte> LastChunk => "0\r\n\r\n"u8;
+
+	// Turns a hang into a failure: long enough that a slow machine doesn't reach it.
+	private static readonly TimeSpan _patience = TimeSpan.FromSeconds(30);
+
 	private readonly TempDirectory _root = new();
 	private readonly StringWriter _output = new();
 	private readonly StringWriter _error = new();
@@ -776,6 +785,372 @@ public sealed class DashboardCliTests : IDisposable
 		return answer.ToString();
 	}
 
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public async Task RunAsync_ServeARefusedRequestWithALargeBody_SendsItsWholeAnswer(bool chunked)
+	{
+		// Arrange
+		int port = FreePort();
+		using HandTime clock = new();
+		using CancellationTokenSource stop =
+			CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+		Task<int> serving = Timed(port, clock).RunAsync(["--serve"], stop.Token);
+		using TcpClient client = await ConnectAsync(port);
+		byte[] request = chunked ? LargeChunked(port) : LargeWithLength(port);
+
+		// Act
+		// The socket buffers hide a server that stops reading near the end, so the end is held back: until it's sent, no
+		// answer may come. A server that reads to the end never answers here, however slow the machine.
+		await SendAsync(client.GetStream(), request[..^LastChunk.Length]);
+		bool answeredEarly = client.Client.Poll(TimeSpan.FromMilliseconds(250), SelectMode.SelectRead);
+		string answer = await ExchangeAsync(client.GetStream(), request[^LastChunk.Length..]);
+		await StopAsync(stop, serving);
+
+		// Assert
+		answeredEarly.Should().BeFalse("the body is read to its end");
+		answer.Should().StartWith("HTTP/1.1 405 ")
+			.And.Contain("\r\nAllow: GET, HEAD\r\n")
+			.And.Contain("\r\nConnection: close\r\n")
+			.And.EndWith("\r\n\r\nMethod not allowed");
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public async Task RunAsync_ServeARefusedBodyThatDoesntEnd_AnswersTheNextRequestAtTheLimit(bool keepsSending)
+	{
+		// Arrange
+		int port = FreePort();
+		using HandTime clock = new();
+		using CancellationTokenSource stop =
+			CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+		Task<int> serving = Timed(port, clock).RunAsync(["--serve"], stop.Token);
+		using TcpClient refused = await ConnectAsync(port);
+		using EndlessBody body = new(refused.GetStream());
+		using TcpClient next = await ConnectAsync(port);
+
+		// Act
+		await refused.GetStream().WriteAsync(
+			keepsSending ? ChunkedHeaders(port) : StalledWithLength(port), TestContext.Current.CancellationToken);
+		Task sending = keepsSending ? body.SendAsync() : Task.CompletedTask;
+		bool limited = await clock.WaitForTimerAsync() && (!keepsSending || await body.WaitForLargeBodyAsync());
+		await next.GetStream().WriteAsync(Get(port), TestContext.Current.CancellationToken);
+		await clock.FireLatestAsync();
+		string answer = await ReadToEndAsync(next.GetStream());
+		await body.StopAsync();
+		await sending;
+		await StopAsync(stop, serving);
+
+		// Assert
+		limited.Should().BeTrue("reading a refused body has a limit");
+		answer.Should().StartWith("HTTP/1.1 200 ");
+		clock.Made.Should().Equal(TimeSpan.FromSeconds(1));
+		clock.Rearmed.Should().Be(0);
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public async Task RunAsync_ServeARefusedBodyThatStalls_SendsItsWholeAnswer(bool chunked)
+	{
+		// Arrange
+		int port = FreePort();
+		using HandTime clock = new();
+		using CancellationTokenSource stop =
+			CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+		Task<int> serving = Timed(port, clock).RunAsync(["--serve"], stop.Token);
+		using TcpClient client = await ConnectAsync(port);
+
+		// Act
+		await client.GetStream().WriteAsync(
+			chunked ? StalledChunk(port) : StalledWithLength(port), TestContext.Current.CancellationToken);
+		bool limited = await clock.WaitForTimerAsync();
+		await clock.FireLatestAsync();
+		string answer = await ReadToEndAsync(client.GetStream());
+		await StopAsync(stop, serving);
+
+		// Assert
+		limited.Should().BeTrue("reading a refused body has a limit");
+		answer.Should().StartWith("HTTP/1.1 405 ").And.EndWith("\r\n\r\nMethod not allowed");
+	}
+
+	[Theory]
+	[InlineData("closed")]
+	[InlineData("reset")]
+	[InlineData("malformed")]
+	public async Task RunAsync_ServeARefusedBodyThatFails_KeepsServing(string failure)
+	{
+		// Arrange
+		int port = FreePort();
+		using HandTime clock = new();
+		using CancellationTokenSource stop =
+			CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+		Task<int> serving = Timed(port, clock).RunAsync(["--serve"], stop.Token);
+		using TcpClient refused = await ConnectAsync(port);
+		byte[] request = failure == "malformed"
+			? [.. ChunkedHeaders(port), .. "zz\r\ngo ahead!"u8]
+			: StalledWithLength(port);
+
+		// Act
+		await refused.GetStream().WriteAsync(request, TestContext.Current.CancellationToken);
+		bool reading = await clock.WaitForTimerAsync();
+		if (failure == "reset")
+		{
+			refused.LingerState = new LingerOption(true, 0);
+		}
+
+		if (failure != "malformed")
+		{
+			refused.Close();
+		}
+
+		using TcpClient next = await ConnectAsync(port);
+		string answer = await ExchangeAsync(next.GetStream(), Get(port));
+		int exitCode = await StopAsync(stop, serving);
+
+		// Assert
+		reading.Should().BeTrue("the body is read, up to its limit");
+		answer.Should().StartWith("HTTP/1.1 200 ");
+		exitCode.Should().Be(0);
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public async Task RunAsync_ServeStoppedWhileReadingARefusedBody_ExitsZero(bool keepsSending)
+	{
+		// Arrange
+		int port = FreePort();
+		using HandTime clock = new();
+		using CancellationTokenSource stop =
+			CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+		Task<int> serving = Timed(port, clock).RunAsync(["--serve"], stop.Token);
+		using TcpClient refused = await ConnectAsync(port);
+		using EndlessBody body = new(refused.GetStream());
+
+		// Act
+		await refused.GetStream().WriteAsync(
+			keepsSending ? ChunkedHeaders(port) : StalledWithLength(port), TestContext.Current.CancellationToken);
+		Task sending = keepsSending ? body.SendAsync() : Task.CompletedTask;
+		bool reading = await clock.WaitForTimerAsync() && (!keepsSending || await body.WaitForLargeBodyAsync());
+		int exitCode = await StopAsync(stop, serving);
+		await body.StopAsync();
+		await sending;
+
+		// Assert
+		reading.Should().BeTrue("the stop has to come while the body is read");
+		exitCode.Should().Be(0);
+	}
+
+	[Fact]
+	public async Task RunAsync_ServeARefusedRequestAfterAnothersLimit_GetsItsOwnLimitAndAnswer()
+	{
+		// Arrange
+		int port = FreePort();
+		using HandTime clock = new();
+		using CancellationTokenSource stop =
+			CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+		Task<int> serving = Timed(port, clock).RunAsync(["--serve"], stop.Token);
+		using TcpClient first = await ConnectAsync(port);
+		await first.GetStream().WriteAsync(StalledWithLength(port), TestContext.Current.CancellationToken);
+		bool limited = await clock.WaitForTimerAsync();
+		await clock.FireLatestAsync();
+		using TcpClient second = await ConnectAsync(port);
+
+		// Act
+		string answer = await ExchangeAsync(second.GetStream(), LargeWithLength(port));
+		await StopAsync(stop, serving);
+
+		// Assert
+		limited.Should().BeTrue("reading a refused body has a limit");
+		answer.Should().StartWith("HTTP/1.1 405 ").And.EndWith("\r\n\r\nMethod not allowed");
+		clock.Made.Should().Equal(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
+	}
+
+	// These three ask the discard itself, with a body whose reads all complete at once: a real listener's reads mostly
+	// wait, and closing it ends them, which hides a missing check between reads.
+	[Fact]
+	public async Task DiscardBodyAsync_LimitPassesWhileBytesAreAlwaysReady_StopsReading()
+	{
+		// Arrange
+		using HandTime clock = new();
+		using ReadyBody body = new(eventAt: 3, () =>
+		{
+			clock.FireLatest();
+			return 1;
+		});
+
+		// Act
+		await Timed(FreePort(), clock).DiscardBodyAsync(body, TestContext.Current.CancellationToken);
+
+		// Assert
+		body.Reads.Should().Be(3);
+	}
+
+	[Fact]
+	public async Task DiscardBodyAsync_StoppedWhileBytesAreAlwaysReady_StopsReading()
+	{
+		// Arrange
+		using HandTime clock = new();
+		using CancellationTokenSource stop =
+			CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+		using ReadyBody body = new(eventAt: 3, () =>
+		{
+			stop.Cancel();
+			return 1;
+		});
+
+		// Act
+		Func<Task> discarding = async () => await Timed(FreePort(), clock).DiscardBodyAsync(body, stop.Token);
+
+		// Assert
+		await discarding.Should().ThrowAsync<OperationCanceledException>("a stop leaves nobody to answer");
+		body.Reads.Should().Be(3);
+	}
+
+	[Fact]
+	public async Task DiscardBodyAsync_ReadFailsWithAnIOException_EndsWithoutThrowing()
+	{
+		// Arrange
+		using HandTime clock = new();
+		using ReadyBody body = new(eventAt: 2, () => throw new IOException("The connection broke."));
+
+		// Act
+		Func<Task> discarding =
+			async () => await Timed(FreePort(), clock).DiscardBodyAsync(body, TestContext.Current.CancellationToken);
+
+		// Assert
+		await discarding.Should().NotThrowAsync("the client may still be there for the answer");
+		body.Reads.Should().Be(2);
+	}
+
+	// HttpListener answers a malformed chunk itself, on a thread of its own, and nothing outside it can hold that answer
+	// halfway. So the test starts the other answer in its place, while the body is read, and then lets the limit pass.
+	[Fact]
+	public async Task RefuseAsync_AnotherAnswerStartedBeforeTheLimit_LeavesThatAnswer()
+	{
+		// Arrange
+		int port = FreePort();
+		using HandTime clock = new();
+		using HttpListener listener = new();
+		listener.Prefixes.Add($"http://127.0.0.1:{port}/");
+		listener.Start();
+		using TcpClient client = await ConnectAsync(port);
+		await client.GetStream().WriteAsync(StalledChunk(port), TestContext.Current.CancellationToken);
+		HttpListenerContext context =
+			await listener.GetContextAsync().WaitAsync(_patience, TestContext.Current.CancellationToken);
+		context.Response.KeepAlive = false;
+		Task refusing = Timed(port, clock).RefuseAsync(context, TestContext.Current.CancellationToken);
+		bool limited = await clock.WaitForTimerAsync();
+		context.Response.StatusCode = 400;
+		context.Response.ContentLength64 = 9;
+		await context.Response.OutputStream.WriteAsync("Bad chunk"u8.ToArray(), TestContext.Current.CancellationToken);
+
+		// Act
+		await clock.FireLatestAsync();
+		Func<Task> refused = () => refusing.WaitAsync(_patience, TestContext.Current.CancellationToken);
+
+		// Assert
+		limited.Should().BeTrue("reading a refused body has a limit");
+		await refused.Should().NotThrowAsync("the client has an answer, and the dashboard goes on serving");
+		string answer = await ReadToEndAsync(client.GetStream());
+		answer.Should().StartWith("HTTP/1.1 400 ").And.EndWith("\r\n\r\nBad chunk");
+	}
+
+	// What a refusal met when it raced HttpListener's own answer. Only the first can be brought about by hand, above.
+	[Theory]
+	[InlineData(typeof(InvalidOperationException), true)]
+	[InlineData(typeof(ArgumentException), true)]
+	[InlineData(typeof(NullReferenceException), true)]
+	[InlineData(typeof(NotSupportedException), false)]
+	public void IsAnswerRace_AnException_SaysWhetherTwoAnswersMet(Type type, bool expected)
+	{
+		// Arrange
+		Exception exception = (Exception)Activator.CreateInstance(type)!;
+
+		// Act
+		bool race = DashboardCli.IsAnswerRace(exception);
+
+		// Assert
+		race.Should().Be(expected);
+	}
+
+	// Stops the dashboard and gives its exit code.
+	private static async Task<int> StopAsync(CancellationTokenSource stop, Task<int> serving)
+	{
+		await stop.CancelAsync();
+		return await serving.WaitAsync(_patience, TestContext.Current.CancellationToken);
+	}
+
+	private static async Task<TcpClient> ConnectAsync(int port)
+	{
+		TcpClient client = new();
+		await client.ConnectAsync(IPAddress.Loopback, port, TestContext.Current.CancellationToken);
+		return client;
+	}
+
+	// Sends the whole request before it reads, and gives the answer up to where the server closed the connection. A
+	// connection that breaks fails the test with the client's own error.
+	private static async Task<string> ExchangeAsync(NetworkStream stream, byte[] request)
+	{
+		await SendAsync(stream, request);
+		return await ReadToEndAsync(stream);
+	}
+
+	private static Task SendAsync(NetworkStream stream, byte[] bytes)
+	{
+		return stream.WriteAsync(bytes, TestContext.Current.CancellationToken).AsTask()
+			.WaitAsync(_patience, TestContext.Current.CancellationToken);
+	}
+
+	private static async Task<string> ReadToEndAsync(NetworkStream stream)
+	{
+		using StreamReader reader = new(stream, Encoding.UTF8, leaveOpen: true);
+		return await reader.ReadToEndAsync(TestContext.Current.CancellationToken)
+			.WaitAsync(_patience, TestContext.Current.CancellationToken);
+	}
+
+	private static byte[] Get(int port)
+	{
+		return Encoding.ASCII.GetBytes($"GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
+	}
+
+	private static byte[] LengthHeaders(int port)
+	{
+		return Encoding.ASCII.GetBytes(
+			$"POST /ask HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Length: {LargeBody}\r\n\r\n");
+	}
+
+	private static byte[] ChunkedHeaders(int port)
+	{
+		return Encoding.ASCII.GetBytes(
+			$"POST /ask HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nTransfer-Encoding: chunked\r\n\r\n");
+	}
+
+	private static byte[] LargeWithLength(int port)
+	{
+		return [.. LengthHeaders(port), .. new byte[LargeBody]];
+	}
+
+	private static byte[] LargeChunked(int port)
+	{
+		IEnumerable<byte> chunks = Enumerable.Repeat(EndlessBody.Chunk, LargeBody / EndlessBody.ChunkSize)
+			.SelectMany(chunk => chunk);
+		return [.. ChunkedHeaders(port), .. chunks, .. LastChunk];
+	}
+
+	// The headers and the first 9 bytes of a larger body, or of a larger chunk, for a client that then sends no more.
+	private static byte[] StalledWithLength(int port)
+	{
+		return [.. LengthHeaders(port), .. "go ahead!"u8];
+	}
+
+	private static byte[] StalledChunk(int port)
+	{
+		return [.. ChunkedHeaders(port), .. "10000\r\ngo ahead!"u8];
+	}
+
 	// Saves a Workshop job moved to Build at the given time, then on to Gate when given one, with its job.json last
 	// written when it moved to Build.
 	private static void SaveAtBuild(
@@ -791,6 +1166,12 @@ public sealed class DashboardCliTests : IDisposable
 		JobFolder folder = folders.For(issue);
 		folder.WriteJob(job);
 		File.SetLastWriteTimeUtc(Path.Combine(folder.Path, "job.json"), movedAt.UtcDateTime);
+	}
+
+	// This repository's dashboard on the given clock.
+	private DashboardCli Timed(int port, TimeProvider time)
+	{
+		return new DashboardCli(new JobFolders(_root.Path), Repository, port, time, _output, _error, _browser);
 	}
 
 	// This repository's dashboard, told the GitHub repository its pull requests are in.
@@ -832,5 +1213,191 @@ public sealed class DashboardCliTests : IDisposable
 		using TcpListener listener = new(IPAddress.Loopback, 0);
 		listener.Start();
 		return ((IPEndPoint)listener.LocalEndpoint).Port;
+	}
+
+	// A chunked body sent without end, until the server refuses a write or the test stops it.
+	private sealed class EndlessBody(NetworkStream stream) : IDisposable
+	{
+		public const int ChunkSize = 0x10000;
+
+		private readonly CancellationTokenSource _stop =
+			CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+
+		private readonly TaskCompletionSource _large = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+		public static byte[] Chunk { get; } = [.. "10000\r\n"u8, .. new byte[ChunkSize], .. "\r\n"u8];
+
+		// Off the test's own thread, since writes that never wait would keep it.
+		public Task SendAsync()
+		{
+			return Task.Run(SendUntilRefusedAsync, CancellationToken.None);
+		}
+
+		private async Task SendUntilRefusedAsync()
+		{
+			try
+			{
+				for (long sent = 0; ; sent += ChunkSize)
+				{
+					if (sent > LargeBody)
+					{
+						_large.TrySetResult();
+					}
+
+					await stream.WriteAsync(Chunk, _stop.Token);
+				}
+			}
+			catch (Exception exception)
+				when (exception is IOException or OperationCanceledException or ObjectDisposedException)
+			{
+				// The server closed the connection, or the test is done with it.
+			}
+		}
+
+		// Whether more than a large body was sent, which the server has to be reading for.
+		public async Task<bool> WaitForLargeBodyAsync()
+		{
+			await Task.WhenAny(_large.Task, Task.Delay(_patience, TestContext.Current.CancellationToken));
+			return _large.Task.IsCompleted;
+		}
+
+		public Task StopAsync()
+		{
+			return _stop.CancelAsync();
+		}
+
+		public void Dispose()
+		{
+			_stop.Dispose();
+		}
+	}
+
+	// A body whose reads all complete at once, whatever their token says. One read does what the test gives it, and the
+	// body ends after 100, so a reader that should have stopped fails the test and doesn't hang it.
+	private sealed class ReadyBody(int eventAt, Func<int> happens) : MemoryStream
+	{
+		private const int MostReads = 100;
+
+		public int Reads { get; private set; }
+
+		public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+		{
+			Reads++;
+			if (Reads != eventAt)
+			{
+				return ValueTask.FromResult(Reads < MostReads ? 1 : 0);
+			}
+
+			try
+			{
+				return ValueTask.FromResult(happens());
+			}
+			catch (IOException exception)
+			{
+				return ValueTask.FromException<int>(exception);
+			}
+		}
+	}
+
+	// A clock that stands at noon, keeps the due time of each timer it's asked for, and fires one only when a test says
+	// so.
+	private sealed class HandTime : TimeProvider, IDisposable
+	{
+		private readonly Lock _lock = new();
+		private readonly List<Timer> _timers = [];
+		private readonly SemaphoreSlim _made = new(0);
+		private int _rearmed;
+
+		public IReadOnlyList<TimeSpan> Made
+		{
+			get
+			{
+				lock (_lock)
+				{
+					return [.. _timers.Select(timer => timer.Due)];
+				}
+			}
+		}
+
+		// How often a timer was given a new due time after it was made.
+		public int Rearmed => Volatile.Read(ref _rearmed);
+
+		public override DateTimeOffset GetUtcNow()
+		{
+			return FixedTime.Noon;
+		}
+
+		public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+		{
+			Timer timer = new(this, callback, state, dueTime);
+			lock (_lock)
+			{
+				_timers.Add(timer);
+			}
+
+			_made.Release();
+			return timer;
+		}
+
+		// Whether a timer not waited for yet was made.
+		public Task<bool> WaitForTimerAsync()
+		{
+			return _made.WaitAsync(_patience, TestContext.Current.CancellationToken);
+		}
+
+		// On a thread of its own, as a real timer fires, so what it sets off never runs inside the test.
+		public Task FireLatestAsync()
+		{
+			return Task.Run(FireLatest, TestContext.Current.CancellationToken)
+				.WaitAsync(_patience, TestContext.Current.CancellationToken);
+		}
+
+		public void FireLatest()
+		{
+			Timer? latest;
+			lock (_lock)
+			{
+				latest = _timers.LastOrDefault();
+			}
+
+			latest?.Fire();
+		}
+
+		public void Dispose()
+		{
+			_made.Dispose();
+		}
+
+		private sealed class Timer(HandTime clock, TimerCallback callback, object? state, TimeSpan due) : ITimer
+		{
+			private volatile bool _disposed;
+
+			public TimeSpan Due => due;
+
+			public void Fire()
+			{
+				if (!_disposed)
+				{
+					callback(state);
+				}
+			}
+
+			public bool Change(TimeSpan dueTime, TimeSpan period)
+			{
+				Interlocked.Increment(ref clock._rearmed);
+				return !_disposed;
+			}
+
+			public void Dispose()
+			{
+				_disposed = true;
+			}
+
+			public ValueTask DisposeAsync()
+			{
+				_disposed = true;
+				return ValueTask.CompletedTask;
+			}
+		}
 	}
 }
