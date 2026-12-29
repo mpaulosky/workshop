@@ -464,8 +464,8 @@ public sealed class JobFolder
 	///   Reads the gate's log of its last run, <c>gate.log</c>.
 	/// </summary>
 	/// <returns>
-	///   The log, or <see langword="null" /> when there's none, or none that is a plain file: a named pipe in its place is
-	///   never waited on.
+	///   The log, or <see langword="null" /> when there's none, or none that is a plain file: a named pipe in its place
+	///   is never waited on.
 	/// </returns>
 	public string? ReadGateLog()
 	{
@@ -721,10 +721,10 @@ public sealed class JobFolder
 	}
 
 	/// <summary>
-	///   Reads the job's Markdown and JSON files other than <c>job.json</c>, in name order: what a person reads of the job.
-	///   The diff, the gate's log and the shots aren't among them. Neither is a file that is a link, whatever it leads to,
-	///   since the board shows these texts, one that isn't a plain file, such as a named pipe, which is never waited on,
-	///   or a <c>question.json</c> that can't be opened.
+	///   Reads the job's Markdown and JSON files other than <c>job.json</c>, in name order: what a person reads of the
+	///   job. The diff, the gate's log and the shots aren't among them. Neither is a file that is a link, whatever it
+	///   leads to, since the board shows these texts, one that isn't a plain file, such as a named pipe, which is never
+	///   waited on, or a <c>question.json</c> that can't be opened.
 	/// </summary>
 	/// <returns>Each file's name and text.</returns>
 	public IReadOnlyList<JobFile> ReadTextFiles()

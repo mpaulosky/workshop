@@ -642,11 +642,10 @@ public sealed class Pipeline(
 	///   on GitHub, resumed since or not. <c>Job.MovedMeanwhile</c> refuses every move but one to Escalated or
 	///   Rejected when another command moved the job meanwhile, with no stop: its Stage or its history differs from
 	///   the first read's, and the issue then keeps the label of the Stage the job is at now. <c>Job.Busy</c> (a
-	///   <c>job.lock</c> that never frees),
-	///   <c>Job.LockDenied</c> (one that is a link or can't be opened for lack of permission) and <c>JobFile.Unreadable</c> (a
-	///   <c>job.json</c> that can't be read again) refuse a move whose save can't be made. Each of the four, once the
-	///   issue's label has changed, puts the Stage's own label back, with a line in <see cref="CommentWarning" /> when
-	///   GitHub refuses that, and keeps the job's question.
+	///   <c>job.lock</c> that never frees), <c>Job.LockDenied</c> (one that is a link or can't be opened for lack of
+	///   permission) and <c>JobFile.Unreadable</c> (a <c>job.json</c> that can't be read again) refuse a move whose save
+	///   can't be made. Each of the four, once the issue's label has changed, puts the Stage's own label back, with a
+	///   line in <see cref="CommentWarning" /> when GitHub refuses that, and keeps the job's question.
 	/// </returns>
 	public async Task<Outcome<Job>> MoveAsync(
 		int issue,
