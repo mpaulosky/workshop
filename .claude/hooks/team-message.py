@@ -26,10 +26,10 @@ prints `RECORDED <pid>` and exits 0, or exits 1 with a reason. Each lead has a f
 in `~/.cache/workshop-team-leads/<repository>/`, where sandboxed commands can't write. A record is one line,
 `<process id> <start time> <boot id>`, so one from before a restart doesn't count, and the next recording removes it.
 Recording also removes the files of processes that are gone. One lead records at a time, under a lock on the
-`workshop-team-leads` folder, so none removes a record another has just written, and one that can't take the lock isn't
-recorded. A record that's missing, can't be read, or gives another start time or boot id, or no boot id, doesn't count,
-and the refusal says that the sender isn't a recorded lead. A boot id that can't be read refuses the message the same
-way, and the recording too, which then removes nothing.
+`workshop-team-leads` folder, so none removes a record another has just written. The wait for the lock is bounded, at
+about 10 seconds, and a lead that can't take it by then isn't recorded. A record that's missing, can't be read, or gives
+another start time or boot id, or no boot id, doesn't count, and the refusal says that the sender isn't a recorded lead.
+A boot id that can't be read refuses the message the same way, and the recording too, which then removes nothing.
 
 Any other walk is undecided: one that can't read a process's command line or parent, that reads an empty command line,
 or that reaches the top of the tree, or a process it has already read, before it finds a Claude. Its message to a
@@ -54,6 +54,7 @@ import re
 import stat
 import sys
 import tempfile
+import time
 
 JOB = re.compile(r"job-[1-9][0-9]*")
 LEAD = "team-lead"
@@ -75,6 +76,10 @@ CLAUDE = re.compile(rb"(?:.*/)?claude(?:/versions/[^/]+)?", re.DOTALL)
 PID = re.compile(r"[1-9][0-9]*")
 BOOT_ID = re.compile(rb"([A-Za-z0-9-]+)\n?")
 RECORD = re.compile(rb"([1-9][0-9]*) ([0-9]+)(?: ([A-Za-z0-9-]+))?\n")
+
+# How long a recording waits for the lock while another process holds it, and how long between two tries, in seconds.
+LOCK_WAIT = 10
+LOCK_RETRY = 0.05
 
 # The walk's answers. Only a plain Claude, one with no teammate's flag, can be a lead, and only its record says it is.
 PLAIN_CLAUDE = "plain"
@@ -226,17 +231,26 @@ def make_folder(folder):
 def lock_records(folder):
     """Waits until no other lead is recording and keeps the rest out until the descriptor it returns is closed.
 
-    The lock is on the folder itself, so it adds no file, and the system lets go of it when the process ends.
+    The wait is bounded: it returns None when another process still holds the lock after LOCK_WAIT seconds. Any other
+    error is raised at once. The lock is on the folder itself, so it adds no file, and the system lets go of it when the
+    process ends.
     """
     import fcntl  # only here, since a message must be judged on a system without it too
 
     descriptor = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        fcntl.flock(descriptor, fcntl.LOCK_EX)
-    except BaseException:
-        os.close(descriptor)
-        raise
-    return descriptor
+    deadline = time.monotonic() + LOCK_WAIT
+    while True:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return descriptor
+        except BlockingIOError:  # another process holds it
+            if time.monotonic() >= deadline:
+                os.close(descriptor)
+                return None
+        except BaseException:
+            os.close(descriptor)
+            raise
+        time.sleep(LOCK_RETRY)
 
 
 def record_lead():
@@ -259,6 +273,8 @@ def record_lead():
     for folder in parents:
         make_folder(folder)
     lock = lock_records(parents[-1])
+    if lock is None:
+        return None, "another process holds the lock on the records."
     try:
         make_folder(records)
         write_record(records, pid, start, boot)

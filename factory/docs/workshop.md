@@ -281,14 +281,15 @@ The lead writes that record at the start of each run, by running the hook with `
 file of the lead's own in `~/.cache/workshop-team-leads/<repository>/`, where sandboxed commands can't write. A record
 is one line, `<process id> <start time> <boot id>`, so one from before a restart doesn't count, and the next recording
 removes it. Recording also removes the files of processes that are gone. One lead records at a time, under a lock on the
-`workshop-team-leads` folder, so none removes a record another has just written. A boot id that can't be read refuses
-the message and the recording. The flags `--agent-name` and `--parent-session-id` stay as a second refusal, so a release
-that renames them doesn't make a teammate the lead. They are undocumented, seen on Claude Code 2.1.355. The records
-guard against mistakes and aren't a hard boundary, since a Claude allowed to run a command outside the sandbox could
-record itself. A walk that finds no Claude, because it can't read a process or reaches the top of the tree, is refused
-as well, with a reason that says the sender couldn't be identified. So team mode doesn't work on a machine without
-`/proc`. The hook refuses whatever else it can't judge, and the settings run it with `|| exit 2`, so one that can't
-start refuses too.
+`workshop-team-leads` folder, so none removes a record another has just written. The wait for the lock is bounded, at
+about 10 seconds, and a lead that can't take it by then isn't recorded. A boot id that can't be read refuses the message
+and the recording. The flags `--agent-name` and `--parent-session-id` stay as a second refusal, so a release that
+renames them doesn't make a teammate the lead. They are undocumented, seen on Claude Code 2.1.355. The records guard
+against mistakes and aren't a hard boundary, since a Claude allowed to run a command outside the sandbox could record
+itself. A walk that finds no Claude, because it can't read a process or reaches the top of the tree, is refused as well,
+with a reason that says the sender couldn't be identified. So team mode doesn't work on a machine without `/proc`. The
+hook refuses whatever else it can't judge, and the settings run it with `|| exit 2`, so one that can't start refuses
+too.
 It replaced a deny rule on `SendMessage` (#194), which left team mode no way to talk. `apply.sh` adds each deny rule
 the Workshop's settings have to a repository's, after its own, and removes only the ones it lists as retired
 (`SendMessage`), even one a repository added itself: a repository that wants the blanket deny back puts it in its
