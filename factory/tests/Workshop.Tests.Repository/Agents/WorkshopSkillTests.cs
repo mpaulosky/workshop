@@ -6119,6 +6119,27 @@ public sealed class WorkshopSkillTests
 				+ "main checkout.");
 	}
 
+	// The files are listed right before each spawn, so a list that waited for the gates would hold every spawn up. The
+	// three sentences are compared as one run of text, so no condition or second command is added between them.
+	[Fact]
+	public void GroundRules_FilesToReadBesideAGate_MayRunWhicheverJobsGateItIs()
+	{
+		// Arrange
+		const string files =
+			"The one exception is `job.cs files`, which changes nothing, so it may run beside a gate too, "
+			+ "whichever Job's gate it is.";
+		string skill = ReadSkill();
+
+		// Act
+		string rule = GatesRule(skill);
+
+		// Assert
+		rule.Should().Contain(
+			"Beside a gate, these `job.cs` commands may run, and no other but a person's stop: `move`, `ask`, `show`, "
+			+ $"`list`, and `merge` of another Job. {files} `job.cs sync` may not run beside a gate");
+		Regex.Matches(rule, Regex.Escape(files)).Should().ContainSingle("the rule says it once");
+	}
+
 	// The Gate compares the job with the one it first read, so a move during its run would only make it refuse.
 	[Fact]
 	public void GroundRules_JobWhoseGateRuns_IsNeverMovedUntilItExits()
@@ -12133,15 +12154,23 @@ public sealed class WorkshopSkillTests
 		// Assert
 		section.Should().Equal(
 			"## Give an agent the files to read",
-			"`readInFull` in the main checkout's `factory/config.json` lists the files this repository has some agents "
-			+ "read in full. Seven agents get the list: the spec-writer, the spec reviewer, the builder and the code, "
-			+ "security, UI and UX reviewers. Give it to no other agent.",
-			"Right before each spawn of one of the seven, a rewrite, a second spawn after a refusal, a later Round, a "
-			+ "restart and a teammate builder included, read the list there afresh. Put every entry in the agent's prompt, "
-			+ "as it's written and in the list's order, one to a line between `<files>` and `</files>`.",
-			"When the setting is left out or its list is empty, leave the `<files>` block out, and tell the agent of no "
-			+ "file to read.");
+			"`job.cs files` prints the files this repository has some agents read in full, one path to a line. "
+			+ "Seven agents get the list: the spec-writer, the spec reviewer, the builder and the code, security, "
+			+ "UI and UX reviewers. Give it to no other agent.",
+			"Right before each spawn of one of the seven, a rewrite, a second spawn after a refusal, a later "
+			+ "Round, a restart and a teammate builder included, run `job.cs files` afresh, and never reuse an "
+			+ "earlier output. Put every line it prints in the agent's prompt, as it's written and in the same "
+			+ "order, between `<files>` and `</files>`.",
+			"Take the list only from that output, never from `factory/config.json` itself: commands a job runs "
+			+ "can write that file, and `job.cs files` gives the list only while it's the file GitHub's `main` "
+			+ "holds.",
+			"- When it prints nothing, leave the `<files>` block out, tell the agent of no file to read, and go "
+			+ "on.",
+			"- When it fails, leave the `<files>` block out, tell the agent of no file to read, and go on: don't "
+			+ "run it again, don't take the list from anywhere else, and never stop the run or escalate the job "
+			+ "for it.");
 		Regex.Matches(ReadSkill(), "the files to read, as ").Should().HaveCount(4, "no other step hands the list over");
+		skill.Should().NotContain("readInFull", "the list comes only from the command's output");
 		AgentFilesTests.ShouldNameNoListedFile(skill);
 	}
 

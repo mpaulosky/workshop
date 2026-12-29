@@ -619,6 +619,9 @@ public sealed class WorkshopConfigTests : IDisposable
 	[InlineData(
 		"""["docs/a..b.md", "..docs/c.md", "docs\\d.md", "docs/é.md"]""",
 		"docs/a..b.md", "..docs/c.md", @"docs\d.md", "docs/é.md")]
+	[InlineData(
+		"""["docs/~a.md", "ab:c.md", "1:a.md", "é:a.md", "docs/C:a.md", " ..docs/e.md "]""",
+		"docs/~a.md", "ab:c.md", "1:a.md", "é:a.md", "docs/C:a.md", " ..docs/e.md ")]
 	public void Load_ReadInFullSetOrLeftOut_GivesItsFiles(string? files, params string[] expected)
 	{
 		// Arrange
@@ -643,6 +646,20 @@ public sealed class WorkshopConfigTests : IDisposable
 	[InlineData("true")]
 	[InlineData("[1]")]
 	[InlineData("""["/etc/a.md"]""")]
+	[InlineData("""["\\a.md"]""")]
+	[InlineData("""["C:\\a.md"]""")]
+	[InlineData("""["C:/a.md"]""")]
+	[InlineData("""["c:a.md"]""")]
+	[InlineData("""["~/a.md"]""")]
+	[InlineData("""["~a/b.md"]""")]
+	[InlineData("""["~"]""")]
+	[InlineData("""[" /etc/a.md"]""")]
+	[InlineData("""[" \\a.md"]""")]
+	[InlineData("""[" C:\\a.md"]""")]
+	[InlineData("""[" ~/a.md"]""")]
+	[InlineData("""[" ../a.md"]""")]
+	[InlineData("""["docs/.. "]""")]
+	[InlineData("""["\u00A0/etc/a.md"]""")]
 	[InlineData("""["../a.md"]""")]
 	[InlineData("""["docs/../../a.md"]""")]
 	[InlineData("""["docs/.."]""")]
@@ -660,11 +677,17 @@ public sealed class WorkshopConfigTests : IDisposable
 	[InlineData("""["a.md", "b\nc.md"]""")]
 	[InlineData("""["a.md", "b<c.md"]""")]
 	[InlineData("""["a.md", "b>c.md"]""")]
+	[InlineData("""["a.md", "\\b.md"]""")]
+	[InlineData("""["a.md", "C:b.md"]""")]
+	[InlineData("""["a.md", "~/b.md"]""")]
 	[InlineData("""["/etc/a.md", "b.md"]""")]
 	[InlineData("""["../a.md", "b.md"]""")]
 	[InlineData("""["a\nb.md", "c.md"]""")]
 	[InlineData("""["a<b.md", "c.md"]""")]
 	[InlineData("""["a>b.md", "c.md"]""")]
+	[InlineData("""["\\a.md", "b.md"]""")]
+	[InlineData("""["C:a.md", "b.md"]""")]
+	[InlineData("""["~/a.md", "b.md"]""")]
 	public void Load_ReadInFullNotAListOfPaths_FailsNamingIt(string files)
 	{
 		// Arrange
@@ -677,6 +700,24 @@ public sealed class WorkshopConfigTests : IDisposable
 		outcome.ErrorCode.Should().Be("Config.Invalid");
 		outcome.Message.Should().Contain("readInFull");
 		outcome.Value.Should().BeNull();
+	}
+
+	// The entry goes nowhere: one that breaks a line would break the message too.
+	[Theory]
+	[InlineData("""["~/a.md"]""")]
+	[InlineData("""["a.md\nb.md"]""")]
+	public void Load_ReadInFullEntryItRefuses_SaysWhatAnEntryMayNotBe(string files)
+	{
+		// Arrange
+		string path = Write(WithReadInFull(files));
+
+		// Act
+		Outcome<WorkshopConfig> outcome = WorkshopConfig.Load(path);
+
+		// Assert
+		outcome.Message.Should().Be(
+			$"{path} is invalid: readInFull needs paths inside the repository: none may start with ~, a slash, a "
+			+ "backslash or a drive letter, have a .. part, or hold a line break, a hidden character, < or >.");
 	}
 
 	private static string WithReadInFull(string files)

@@ -2414,14 +2414,20 @@ public sealed partial class AgentFilesTests
 	{
 		// Arrange
 		const string setting =
-			"A few files can account for much of where specs fall short, so a repository can have its agents read them "
-			+ "whole. `readInFull` in `factory/config.json` lists them, as paths from the repository's root. `/workshop` "
-			+ "gives the list to the spec-writer, the spec reviewer, the builder and the code, security, UI and UX "
-			+ "reviewers each time it starts one, and each reads every listed file in full before it works. Left out, the "
-			+ "list is empty, and the agents are told of no file. An entry is refused with `Config.Invalid` when it is "
-			+ "blank, is a rooted path, has a `..` part (a backslash counts as a slash), or holds a line break, a hidden "
-			+ "character, `<` or `>`. The engine, the skill and the agents' files name no such file themselves: the list "
-			+ "comes only from the repository's configuration.";
+			"A few files can account for much of where specs fall short, so a repository can have its agents "
+			+ "read them whole. `readInFull` in `factory/config.json` lists them, as paths from the repository's "
+			+ "root. `/workshop` runs `job.cs files` right before it starts the spec-writer, the spec reviewer, "
+			+ "the builder or the code, security, UI or UX reviewer, and gives the agent the list that command "
+			+ "prints, never one it read from the config itself. Each of those agents reads every listed file in "
+			+ "full before it works. Commands a job runs can write the config, so `job.cs files` gives the list "
+			+ "only while the main checkout's `factory/config.json` is the file GitHub's `main` holds. Left out, "
+			+ "the list is empty, and the agents are told of no file; when the command fails, they are told of "
+			+ "none either, and the job goes on. An entry is refused with `Config.Invalid` when it is blank, "
+			+ "starts with `~`, a slash, a backslash or a drive letter, has a `..` part (a backslash counts as a "
+			+ "slash), or holds a line break, a hidden character, `<` or `>`. Spaces at its ends don't hide such a "
+			+ "start or part. `job.cs files` refuses the list with `Files.LeadsOutside` when an entry's file, or a "
+			+ "folder above it, is a link that leads out of the repository. The engine, the skill and the agents' "
+			+ "files name no such file themselves: the list comes only from the repository's configuration.";
 		const string lessonsStart =
 			"A gap one job's tests had is checked for in later jobs, through the test lessons.";
 		string path = Path.Combine(RepositoryRoot.Find(), "factory", "docs", "workshop.md");
