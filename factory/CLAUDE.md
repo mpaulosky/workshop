@@ -1234,6 +1234,15 @@
   that was moved in whole. With no list, a file made before that start in a folder moved in after it isn't seen either.
   The folders the hook skips, what's a placeholder and what's a document are each written in both files, so change them
   together.
+- `.claude/hooks/team-message.py` lets `SendMessage` reach only a job's teammate (`job-<n>`) and the team's lead
+  (`team-lead`), and only the lead may reach a `job-<n>`. The lead is recognised by its own record: for a message to a
+  `job-<n>` whose input names no agent, the nearest Claude above the hook must match a record by its process id and its
+  start time from `/proc`. The flags `--agent-name` and `--parent-session-id` stay as a second refusal, so a release that
+  renames them doesn't make a teammate the lead. The lead of a `/workshop run --team` records itself at the start of each
+  run by running the hook with `--record` outside the sandbox, which writes `<process id> <start time>` to a file named
+  by the process id in `~/.cache/workshop-team-leads/<repository>/` and removes the records of processes that are gone.
+  The records guard against mistakes and aren't a hard boundary, since a Claude allowed to run a command outside the
+  sandbox could record itself.
 - `dashboard.cs` writes `factory/jobs/dashboard.html` from every job's folder. It's one page (a card opens its panel
   through `#job-<issue>`), titled with the repository's name (`RepositoryName`: the `origin` remote's last part, or the
   checkout's folder). It has no scripts but one, and that only while a job waits on its person with a question: above

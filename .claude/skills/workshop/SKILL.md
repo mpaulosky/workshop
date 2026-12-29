@@ -2006,7 +2006,11 @@ nothing against an agent, which can write `factory/jobs/`.
 
 ### The lead
 
-1. Step 0, then `job.cs turn show`, releasing a held turn with `--force`.
+1. Step 0, then `job.cs turn show`, releasing a held turn with `--force`. Then record yourself as a lead, at the start
+   of each run and before you start a teammate: run `python3 -I .claude/hooks/team-message.py --record` from the
+   repository's root, as a command of its own, outside the sandbox. Only exit code 0 with `RECORDED <pid>` means it's
+   recorded: on anything else, start no teammate, and stop and tell the person, since the hook would refuse every message
+   to a `job-<n>`.
 2. Work steps 1 to 8 as [/workshop run](#workshop-run) says, with one change. Where step 4.1 spawns `workshop-builder`,
    the lead starts `workshop-builder` as the job's teammate instead: the Agent tool with the agent `workshop-builder`,
    the name `job-<n>`, the description `#<n> builder round <k>`, the model `route.json` names as `builder` (with none
