@@ -19,12 +19,15 @@ message is refused. A process without them whose program is named `claude`, or i
 only when that Claude is a recorded lead.
 
 The lead is recognised by its own record: for a message to a `job-<n>` whose input names no agent, the nearest Claude
-above the hook must match a record by its process id and its start time from `/proc`. The lead writes it at the start of
-each run, by running this file with `--record` as its only argument, outside the sandbox: that records the nearest
-Claude above the command, unless it's a teammate's, prints `RECORDED <pid>` and exits 0, or exits 1 with a reason. Each
-lead has a file of its own, named by its process id, in `~/.cache/workshop-team-leads/<repository>/`, where sandboxed
-commands can't write, and recording removes the files of processes that are gone. A record that's missing, can't be read
-or gives another start time doesn't count, and the refusal says that the sender isn't a recorded lead.
+above the hook must match a record by its process id, its start time from `/proc` and the machine's current boot id from
+`/proc/sys/kernel/random/boot_id`. The lead writes it at the start of each run, by running this file with `--record` as
+its only argument, outside the sandbox: that records the nearest Claude above the command, unless it's a teammate's,
+prints `RECORDED <pid>` and exits 0, or exits 1 with a reason. Each lead has a file of its own, named by its process id,
+in `~/.cache/workshop-team-leads/<repository>/`, where sandboxed commands can't write. A record is one line,
+`<process id> <start time> <boot id>`, so one from before a restart doesn't count, and the next recording removes it.
+Recording also removes the files of processes that are gone. A record that's missing, can't be read, or gives another
+start time or boot id, or no boot id, doesn't count, and the refusal says that the sender isn't a recorded lead. A boot
+id that can't be read refuses the message the same way, and the recording too, which then removes nothing.
 
 Any other walk is undecided: one that can't read a process's command line or parent, that reads an empty command line,
 or that reaches the top of the tree, or a process it has already read, before it finds a Claude. Its message to a
@@ -65,9 +68,11 @@ TEAMMATE_FLAGS = (b"--agent-name", b"--parent-session-id")
 CLAUDE = re.compile(rb"(?:.*/)?claude(?:/versions/[^/]+)?", re.DOTALL)
 
 
-# A process id as a record's file is named, and a whole record: the process id and the start time.
+# A process id as a record's file is named, the machine's boot id as its file holds it, and a whole record: the process
+# id, the start time and the boot id, which a record of the earlier format lacks.
 PID = re.compile(r"[1-9][0-9]*")
-RECORD = re.compile(rb"([1-9][0-9]*) ([0-9]+)\n")
+BOOT_ID = re.compile(rb"([A-Za-z0-9-]+)\n?")
+RECORD = re.compile(rb"([1-9][0-9]*) ([0-9]+)(?: ([A-Za-z0-9-]+))?\n")
 
 # The walk's answers. Only a plain Claude, one with no teammate's flag, can be a lead, and only its record says it is.
 PLAIN_CLAUDE = "plain"
@@ -114,6 +119,16 @@ def start_time(pid):
         return None
 
 
+def boot_id():
+    """The id of the machine's current boot, or None when it can't be read."""
+    try:
+        with open(os.path.join(ROOT, "sys/kernel/random/boot_id"), "rb") as file:
+            text = BOOT_ID.fullmatch(file.read())
+        return text[1] if text else None
+    except OSError:
+        return None
+
+
 def record_folders():
     """The folders down to this repository's records, outermost first, or None when the home folder gives none."""
     home = os.path.expanduser("~")
@@ -127,38 +142,50 @@ def record_folders():
     return folders[1:]
 
 
-def recorded_start(folder, pid):
-    """The start time in a process's record, or None when there is no valid record of that process."""
+def read_record(folder, pid):
+    """The start time and the boot id in a process's record, or None when it isn't a record of that process.
+
+    The boot id is None in a record of the earlier format. A record that can't be opened raises OSError.
+    """
+    # Never through a link, and never waiting for a named pipe's writer.
+    descriptor = os.open(os.path.join(folder, str(pid)), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     try:
-        # Never through a link, and never waiting for a named pipe's writer.
-        descriptor = os.open(os.path.join(folder, str(pid)), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        with open(descriptor, "rb") as file:
-            if not stat.S_ISREG(os.fstat(descriptor).st_mode):
-                return None
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            return None
+        with open(descriptor, "rb", closefd=False) as file:
             record = RECORD.fullmatch(file.read())
-        return record[2] if record and record[1] == str(pid).encode() else None
-    except OSError:
-        return None
+    finally:
+        os.close(descriptor)
+    return (record[2], record[3]) if record and record[1] == str(pid).encode() else None
 
 
 def is_recorded_lead(pid):
     folders = record_folders()
     start = start_time(pid)
-    return folders is not None and start is not None and recorded_start(folders[-1], pid) == start
+    boot = boot_id()
+    if folders is None or start is None or boot is None:
+        return False
+    try:
+        return read_record(folders[-1], pid) == (start, boot)
+    except OSError:
+        return False
 
 
-def is_gone(folder, pid):
-    """Whether the process a record names has ended: no process has its id, or one that started at another time."""
+def is_gone(folder, pid, boot):
+    """Whether the process a record names has ended: none has its id, or the one that does isn't the recorded one."""
     try:
         os.stat(os.path.join(ROOT, pid))
     except FileNotFoundError:
         return True
+    record = read_record(folder, pid)
+    if record is None:
+        return False
+    recorded_start, recorded_boot = record
     start = start_time(pid)
-    recorded = recorded_start(folder, pid)
-    return start is not None and recorded is not None and recorded != start
+    return recorded_boot != boot or (start is not None and recorded_start != start)
 
 
-def remove_gone_records(folder):
+def remove_gone_records(folder, boot):
     """Removes what it can: another lead may be removing the same files, and one that stays does no harm."""
     try:
         names = os.listdir(folder)
@@ -166,18 +193,18 @@ def remove_gone_records(folder):
         return
     for name in names:
         try:
-            if PID.fullmatch(name) and is_gone(folder, name):
+            if PID.fullmatch(name) and is_gone(folder, name, boot):
                 os.unlink(os.path.join(folder, name))
         except OSError:
             pass
 
 
-def write_record(folder, pid, start):
+def write_record(folder, pid, start, boot):
     """Puts the record in place whole, replacing what stands at its name, a link itself and not what it leads to."""
     descriptor, new = tempfile.mkstemp(prefix=".new-", dir=folder)
     try:
         with open(descriptor, "wb") as file:
-            file.write(b"%d %s\n" % (pid, start))
+            file.write(b"%d %s %s\n" % (pid, start, boot))
         os.replace(new, os.path.join(folder, str(pid)))
     except BaseException:
         os.unlink(new)
@@ -194,6 +221,9 @@ def record_lead():
     start = start_time(pid)
     if start is None:
         return None, f"the start time of process {pid} can't be read."
+    boot = boot_id()
+    if boot is None:
+        return None, "the machine's boot id can't be read."
     folders = record_folders()
     if folders is None:
         return None, "HOME is blank or isn't a full path."
@@ -202,8 +232,8 @@ def record_lead():
             os.mkdir(folder, 0o700)
         except FileExistsError:
             pass
-    write_record(folders[-1], pid, start)
-    remove_gone_records(folders[-1])
+    write_record(folders[-1], pid, start, boot)
+    remove_gone_records(folders[-1], boot)
     return pid, None
 
 
