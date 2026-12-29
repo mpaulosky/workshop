@@ -1713,10 +1713,11 @@ public sealed partial class AgentFilesTests
 		step.Should()
 			.Contain(
 				"When any of them has `\"specForbidsFix\": true` or `\"needsSpec\": true`, a missing test included, the job "
-				+ "goes to the approver first, so its findings are ruled on before the person is asked")
+				+ "goes to the approver first, so its findings are ruled on before the person is asked: take the rule "
+				+ "below for a finding the spec forbids fixing")
 			.And.Contain(
 				"With other findings only, go to step 7.3 with the reason \"go-ahead lapsed: review findings\" and the "
-				+ "findings.");
+				+ "findings. The `## Findings not applied` rule below doesn't apply to such a job.");
 	}
 
 	// A case found while building that needs a test the spec doesn't name goes back to the spec-writer, so the spec
