@@ -29,8 +29,8 @@ public static class FlakyTests
 	/// </summary>
 	/// <param name="resultsFolder">The run's <c>TestResults</c> folder.</param>
 	/// <returns>
-	///   Each flaky test, or none when the run had none, or when the list is a link or isn't a plain file: a named pipe in
-	///   its place is never waited on.
+	///   Each flaky test, or none when the run had none, or when the list is a link or isn't a plain file: a named pipe
+	///   in its place is never waited on.
 	/// </returns>
 	public static IReadOnlyList<FlakyTest> Read(string resultsFolder)
 	{

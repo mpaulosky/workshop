@@ -2077,7 +2077,8 @@ internal static class PlantedFiles
 		made.ExitCode.Should().Be(0, made.Error);
 	}
 
-	/// Makes a "pipe", a "pipe of mode 0444" or a "link to a pipe" in this folder at the path, in place of any file there.
+	/// Makes a "pipe", a "pipe of mode 0444" or a "link to a pipe" in this folder at the path, in place of any file
+	/// there.
 	public static async Task PipeAtAsync(string path, string what, string folder)
 	{
 		string pipe = what == "link to a pipe" ? Path.Combine(folder, "pipe") : path;

@@ -684,9 +684,9 @@ public sealed class Pipeline(
 	///   the first read's, and the issue then keeps the label of the Stage the job is at now. <c>Job.Busy</c> (a
 	///   <c>job.lock</c> that never frees), <c>Job.LockDenied</c> (one that is a link or can't be opened for lack of
 	///   permission), <c>JobFile.Unreadable</c> (a <c>job.json</c> that can't be read again) and
-	///   <c>JobFile.Unwritable</c> (the job's folder, the ending round's or one above them is a link) refuse a move whose
-	///   save can't be made. Each of the five, once the issue's label has changed, puts the Stage's own label back, with a
-	///   line in <see cref="CommentWarning" /> when GitHub refuses that, and keeps the job's question.
+	///   <c>JobFile.Unwritable</c> (the job's folder, the ending round's or one above them is a link) refuse a move
+	///   whose save can't be made. Each of the five, once the issue's label has changed, puts the Stage's own label back,
+	///   with a line in <see cref="CommentWarning" /> when GitHub refuses that, and keeps the job's question.
 	/// </returns>
 	public async Task<Outcome<Job>> MoveAsync(
 		int issue,

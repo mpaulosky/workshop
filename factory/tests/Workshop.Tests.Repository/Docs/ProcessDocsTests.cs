@@ -733,16 +733,16 @@ public sealed class ProcessDocsTests
 		+ "the copy goes under the number after the highest one.")]
 	[InlineData(
 		"- `gate.cs` runs the main checkout's `checks.sh",
-		"With `factory` or `factory/jobs` a link, a count that passed or is reused isn't saved, and `gate.cs --baseline` is "
-		+ "refused with `JobFile.Unwritable`, naming the folder.")]
+		"With `factory` or `factory/jobs` a link, a count that passed or is reused isn't saved, and `gate.cs --baseline` "
+		+ "is refused with `JobFile.Unwritable`, naming the folder.")]
 	[InlineData(
 		"- `route.cs <issue>`",
 		"With the job's folder, or one between the repository root and it, a link, it writes nothing, prints no route and "
 		+ "exits 1 with `JobFile.Unwritable`.")]
 	[InlineData(
 		"- `shoot.cs` runs the job's preview host",
-		"With `shots/`, or a folder between the repository root and it, a link, it deletes nothing, starts no app and exits "
-		+ "1 with `JobFile.Unwritable`.")]
+		"With `shots/`, or a folder between the repository root and it, a link, it deletes nothing, starts no app and "
+		+ "exits 1 with `JobFile.Unwritable`.")]
 	[InlineData(
 		"- `cost.cs` prices the transcripts",
 		"With the job's folder, or one between the repository root and it, a link, `cost.json` isn't written, and the cost "
@@ -767,8 +767,8 @@ public sealed class ProcessDocsTests
 	public void ShownPaths_FactoryClaude_ListsTheLinkedFolderAboveAnyJobFile()
 	{
 		// Arrange
-		const string Item = "- the refusal of a linked folder above any file under `factory/jobs/` (the folder), and those of "
-			+ "a linked `job.lock` or `test-lessons.lock` (the lock);";
+		const string Item = "- the refusal of a linked folder above any file under `factory/jobs/` (the folder), and those "
+			+ "of a linked `job.lock` or `test-lessons.lock` (the lock);";
 
 		// Act
 		string text = OneSpaced(Raw(EngineNotes));
