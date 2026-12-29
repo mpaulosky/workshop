@@ -8,7 +8,9 @@
 // =============================================
 
 using System.Globalization;
+using System.Net.Sockets;
 using System.Text;
+using System.Text.Json;
 
 using Workshop.Config;
 using Workshop.Costs;
@@ -40,21 +42,25 @@ public sealed class JobFoldersTests : IDisposable
 	public static TheoryData<string> NotPlainFiles =>
 	[
 		"pipe", "pipe of mode 0444", "link to a pipe", "link to a link to a pipe", "link to a pipe of mode 0444",
-		"link to itself", "link to a missing file",
+		"link to itself", "link to a missing file", "socket", "link to a socket",
 	];
 
 	/// The same and a device, which a read takes for an empty file.
 	public static TheoryData<string> NotPlainFilesOrADevice =>
 		[.. NotPlainFiles.Select(row => row.Data), "link to a device"];
 
-	/// Each read that isn't of a JSON value, the file it reads, and a named pipe in that file's place, itself or behind
-	/// a link, that its user may write or not.
+	/// Each read that isn't of a JSON value, the file it reads, and what stands in that file's place: a named pipe,
+	/// itself or behind a link, that its user may write or not, or something no open succeeds on.
 	public static TheoryData<string, string, string> PipesByRead
 	{
 		get
 		{
 			TheoryData<string, string, string> rows = [];
-			foreach (string what in (string[])["pipe", "pipe of mode 0444", "link to a pipe", "link to a pipe of mode 0444"])
+			foreach (string what in (string[])
+				[
+					"pipe", "pipe of mode 0444", "link to a pipe", "link to a pipe of mode 0444", "socket", "link to a socket",
+					"link to itself",
+				])
 			{
 				rows.Add("IntakeFingerprint", "intake.json", what);
 				rows.Add("ReadSpec", "spec.md", what);
@@ -1354,6 +1360,11 @@ public sealed class JobFoldersTests : IDisposable
 	[InlineData("intake.json", "pipe of mode 0444")]
 	[InlineData("intake.json", "link to a pipe")]
 	[InlineData("intake.json", "link to a pipe of mode 0444")]
+	[InlineData("job.json", "socket")]
+	[InlineData("intake.json", "socket")]
+	[InlineData("../main-tests.json", "socket")]
+	[InlineData("intake.json", "link to a socket")]
+	[InlineData("intake.json", "link to itself")]
 	public async Task Read_NamedPipeInTheFilesPlace_FailsWithUnreadableWithoutWaiting(string name, string what)
 	{
 		// Arrange
@@ -1569,6 +1580,8 @@ public sealed class JobFoldersTests : IDisposable
 	[InlineData("ReadFlakyTests", "flaky.tsv", "pipe")]
 	[InlineData("ReadFlakyTests", "flaky.tsv", "pipe of mode 0444")]
 	[InlineData("ReadFlakyTests", "flaky.tsv", "link to a pipe")]
+	[InlineData("ReadChecksSummary", "summary.md", "socket")]
+	[InlineData("ReadFlakyTests", "flaky.tsv", "socket")]
 	public async Task ReadTestResults_NotAPlainFileInTheFilesPlace_ReadsAsNoneWithoutWaiting(
 		string read, string name, string what)
 	{
@@ -1726,6 +1739,40 @@ public sealed class JobFoldersTests : IDisposable
 		}
 	}
 
+	// A command the job left running can put something else at a file's name before the run's copy is kept.
+	[Theory]
+	[InlineData("gate.log", "a link to a file")]
+	[InlineData("gate.md", "a link to a file")]
+	[InlineData("gate.json", "a link to a file")]
+	[InlineData("gate.log", "a pipe")]
+	[InlineData("gate.md", "a pipe")]
+	[InlineData("gate.json", "a pipe")]
+	public async Task WriteGate_FileSwappedBeforeTheCopyIsKept_KeepsTheRunsOwnText(string name, string with)
+	{
+		// Arrange
+		CancellationToken token = TestContext.Current.CancellationToken;
+		GateReport report = new(
+			42, "abc123", false, FixedTime.Noon, [new GateFailure("Gate.Coverage", "low")], ["factory/checks.sh"]);
+		Action swap = await PlantedFiles.SwapAsync(
+			Path.Combine(JobsFolder, "42", name), with, "text from elsewhere", _root.Path);
+
+		// Act
+		bool written = await PlantedFiles.WithinPipeWaitAsync(() =>
+		{
+			Folders.For(42).WriteGate(report, "the log", "## Checks\n", swap);
+			return true;
+		});
+
+		// Assert
+		written.Should().BeTrue();
+		string copy = Path.Combine(JobsFolder, "42", "gates", "1");
+		LinkedFolder.Contents(copy).Should().HaveCount(3).And.NotContain(entry => entry.Contains(" -> "));
+		(await File.ReadAllTextAsync(Path.Combine(copy, "gate.log"), token)).Should().Be("the log");
+		(await File.ReadAllTextAsync(Path.Combine(copy, "gate.md"), token)).Should().Be("## Checks\n");
+		string json = await File.ReadAllTextAsync(Path.Combine(copy, "gate.json"), token);
+		JsonSerializer.Deserialize(json, WorkshopJson.Default.GateReport).Should().BeEquivalentTo(report);
+	}
+
 	// A file of each kind the writes replace, move or delete, all from an earlier run.
 	private void EarlierFiles()
 	{
@@ -1836,6 +1883,13 @@ public sealed class JobFoldersTests : IDisposable
 				string near = Path.Combine(_root.Path, "near");
 				Directory.CreateSymbolicLink(near, Path.Combine(far, "deep"));
 				File.CreateSymbolicLink(path, $"{near}/../pipe");
+				break;
+			case "socket":
+				PlantedFiles.SocketAt(path);
+				break;
+			case "link to a socket":
+				PlantedFiles.SocketAt(target);
+				File.CreateSymbolicLink(path, target);
 				break;
 			case "link to itself":
 				File.CreateSymbolicLink(path, path);
@@ -2077,12 +2131,44 @@ internal static class PlantedFiles
 		made.ExitCode.Should().Be(0, made.Error);
 	}
 
-	/// Makes a "pipe", a "pipe of mode 0444" or a "link to a pipe" in this folder at the path, in place of any file
-	/// there.
+	/// Puts a Unix socket at the path, which no open succeeds on. It skips the test on Windows.
+	public static void SocketAt(string path)
+	{
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no Unix socket file an open meets as one.");
+		// A socket's path has a short limit, so it's bound right in the temporary folder and moved into place.
+		string bound = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
+		using Socket socket = new(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+		try
+		{
+			socket.Bind(new UnixDomainSocketEndPoint(bound));
+		}
+		catch (SocketException refused)
+		{
+			Assert.Skip($"The operating system binds no Unix socket at {bound}: {refused.Message}");
+		}
+
+		File.Move(bound, path);
+	}
+
+	/// Makes a "pipe", a "pipe of mode 0444", a "link to a pipe" in this folder, a "socket" or a "link to itself" at the
+	/// path, in place of any file there.
 	public static async Task PipeAtAsync(string path, string what, string folder)
 	{
 		string pipe = what == "link to a pipe" ? Path.Combine(folder, "pipe") : path;
 		File.Delete(path);
+		if (what == "socket")
+		{
+			SocketAt(path);
+			return;
+		}
+
+		if (what == "link to itself")
+		{
+			Assert.SkipWhen(OperatingSystem.IsWindows(), "Making a link needs a privilege on Windows.");
+			File.CreateSymbolicLink(path, path);
+			return;
+		}
+
 		await PipeAsync(pipe, what == "pipe of mode 0444" ? "0444" : "0600");
 		if (pipe != path)
 		{
@@ -2105,8 +2191,8 @@ internal static class PlantedFiles
 		return Task.Run(run, cancellationToken).WaitAsync(s_pipeWait, cancellationToken);
 	}
 
-	/// Gives what renames "a pipe", "a pipe of mode 0444", "a link to a pipe", or "a file" with this text, over the
-	/// path. The other file is made in the folder first.
+	/// Gives what renames "a pipe", "a pipe of mode 0444", "a link to a pipe", "a socket", or "a file" or "a link to a
+	/// file" with this text, over the path. The other file is made in the folder first.
 	public static async Task<Action> SwapAsync(string path, string with, string text, string folder)
 	{
 		string other = Path.Combine(folder, "swapped-in");
@@ -2122,6 +2208,15 @@ internal static class PlantedFiles
 				string pipe = Path.Combine(folder, "pipe");
 				await PipeAsync(pipe);
 				File.CreateSymbolicLink(other, pipe);
+				break;
+			case "a socket":
+				SocketAt(other);
+				break;
+			case "a link to a file":
+				Assert.SkipWhen(OperatingSystem.IsWindows(), "Making a link needs a privilege on Windows.");
+				string file = Path.Combine(folder, "elsewhere.txt");
+				await File.WriteAllTextAsync(file, text, TestContext.Current.CancellationToken);
+				File.CreateSymbolicLink(other, file);
 				break;
 			default:
 				await File.WriteAllTextAsync(other, text, TestContext.Current.CancellationToken);

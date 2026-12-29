@@ -251,6 +251,8 @@ public sealed class PipelineTurnTests : IDisposable
 	[InlineData("pipe")]
 	[InlineData("pipe of mode 0444")]
 	[InlineData("link to a pipe")]
+	[InlineData("socket")]
+	[InlineData("link to itself")]
 	public async Task ShowTurn_NamedPipeAtTheTurn_IsUnreadableWithoutWaitingOnIt(string what)
 	{
 		// Arrange

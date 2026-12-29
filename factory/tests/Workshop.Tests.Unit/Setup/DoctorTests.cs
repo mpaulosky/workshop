@@ -463,6 +463,8 @@ public sealed class DoctorTests : IDisposable
 	[InlineData("pipe")]
 	[InlineData("pipe of mode 0444")]
 	[InlineData("link to a pipe")]
+	[InlineData("socket")]
+	[InlineData("link to itself")]
 	public async Task ExamineAsync_NamedPipeAtTheBaseline_IsMissingWithoutWaiting(string what)
 	{
 		// Arrange

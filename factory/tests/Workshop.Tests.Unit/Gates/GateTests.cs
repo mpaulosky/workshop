@@ -4717,6 +4717,7 @@ public sealed class GateTests : IDisposable
 	[InlineData("pipe")]
 	[InlineData("pipe of mode 0444")]
 	[InlineData("link to a pipe")]
+	[InlineData("socket")]
 	public async Task GateJobAsync_NamedPipeAtTheGateLog_RunsTheChecksAgainWithoutWaiting(string what)
 	{
 		// Arrange
@@ -4725,13 +4726,7 @@ public sealed class GateTests : IDisposable
 		await GateAsync();
 		_checks.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
 			.Returns(new CommandResult(0, PassingChecks(7, 5), string.Empty));
-		File.Delete(Folder.GateLogPath);
-		string pipe = what == "link to a pipe" ? Path.Combine(_pushes.Path, "pipe") : Folder.GateLogPath;
-		await PlantedFiles.PipeAsync(pipe, what == "pipe of mode 0444" ? "0444" : "0600");
-		if (what == "link to a pipe")
-		{
-			File.CreateSymbolicLink(Folder.GateLogPath, pipe);
-		}
+		await PlantedFiles.PipeAtAsync(Folder.GateLogPath, what, _pushes.Path);
 
 		// Act
 		Outcome<GateRun> outcome = await WithinPipeWaitAsync(() => GateAsync());

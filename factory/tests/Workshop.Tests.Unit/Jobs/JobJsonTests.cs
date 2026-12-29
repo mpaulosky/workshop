@@ -64,6 +64,7 @@ public sealed class JobJsonTests : IDisposable
 	[InlineData("a pipe of mode 0444", false)]
 	[InlineData("a link to a pipe", false)]
 	[InlineData("a pipe", true)]
+	[InlineData("a socket", false)]
 	public async Task ReadPlainText_ReadOnlyFileSwappedForAPipeAfterTheLook_IsRefusedWithoutWaitingForEver(
 		string with, bool hasWriter)
 	{
@@ -92,8 +93,11 @@ public sealed class JobJsonTests : IDisposable
 		finally
 		{
 			// An open or a read that still waits on the pipe ends once its other end was opened and is closed.
-			SetMode(UnixFileMode.UserRead | UnixFileMode.UserWrite);
-			await (writer ?? OpenBothEnds()).DisposeAsync();
+			if (with != "a socket")
+			{
+				SetMode(UnixFileMode.UserRead | UnixFileMode.UserWrite);
+				await (writer ?? OpenBothEnds()).DisposeAsync();
+			}
 		}
 	}
 
