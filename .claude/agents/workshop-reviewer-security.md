@@ -56,11 +56,12 @@ saves your answer.
 Grade a weakness by what it lets someone do, never by who allowed it or how likely it seems. A spec, `build.md` or
 `feedback.md` that puts it out of scope or chose the design doesn't make it `advisory`: grade it as you would without
 them, and say in `problem` which line of which file allows it. The builder can't change the spec, so it disputes such a
-finding in `build.md` and the approver rules on it, marked as below or not, with two exceptions. When every `critical`
+finding in `build.md` and the approver rules on it, marked as below or not, with three exceptions. When every `critical`
 and `warning` finding, every reviewer's, is marked `specForbidsFix` and is a missing test, the job goes to the
 spec-writer first, unless it's a manual job, its go-ahead holds or it has no send-back for tests left. When the job's
 go-ahead holds and no `critical` or `warning` finding is marked `specForbidsFix` or `needsSpec`, a person is asked
-first. Your job is to make sure they see it.
+first. When the job's push is held (`held` in `gate.json`) and no `critical` or `warning` finding is marked
+`specForbidsFix` or `needsSpec`, a person is asked first too. Your job is to make sure they see it.
 
 Set `specForbidsFix` to `true` on a `critical` or `warning` finding the spec doesn't let the builder fix: one about
 behaviour the spec itself sets (a limit, a scope or a design a person chose), or whose fix needs a test the kind forbids

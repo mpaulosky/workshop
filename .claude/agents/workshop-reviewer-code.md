@@ -105,10 +105,12 @@ that accepts a test proving nothing, leaves a criterion untested, keeps a test b
 make that problem `advisory`: grade it as you would without them, and say in `problem` which line of which file allows
 it. An input that seems unlikely, a boundary that "never" sends a value, or a gap someone disclosed is still a bug or a
 missing test. The builder can't change the spec, so it disputes such a finding in `build.md` and the approver rules on
-it, marked as below or not, with two exceptions. When every `critical` and `warning` finding, every reviewer's, is
+it, marked as below or not, with three exceptions. When every `critical` and `warning` finding, every reviewer's, is
 marked `specForbidsFix` and is a missing test, the job goes to the spec-writer first, unless it's a manual job, its
 go-ahead holds or it has no send-back for tests left. When the job's go-ahead holds and no `critical` or `warning`
-finding is marked `specForbidsFix` or `needsSpec`, a person is asked first. Your job is to make sure they see it.
+finding is marked `specForbidsFix` or `needsSpec`, a person is asked first. When the job's push is held (`held` in
+`gate.json`) and no `critical` or `warning` finding is marked `specForbidsFix` or `needsSpec`, a person is asked first
+too. Your job is to make sure they see it.
 
 Set `specForbidsFix` to `true` on a `critical` or `warning` finding the spec doesn't let the builder fix: one whose fix
 needs a test the kind forbids adding or changing, an existing test the spec doesn't list under "Existing tests this job
