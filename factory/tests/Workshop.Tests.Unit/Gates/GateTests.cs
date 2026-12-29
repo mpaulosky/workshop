@@ -475,6 +475,26 @@ public sealed class GateTests : IDisposable
 			"Gate.LowCoverage", "Line coverage of these changed files is under 80%: src/UI/Program.cs (25%)."));
 	}
 
+	// A report's DTD is never fetched, so one that isn't there changes nothing.
+	[Fact]
+	public async Task GateJobAsync_ReportNamesAMissingLocalDtd_JudgesItsCoverage()
+	{
+		// Arrange
+		Diff("M\0src/UI/Program.cs\0");
+		Coverage(("src/UI/Program.cs", [1, 0, 0, 0]));
+		string report = File.ReadAllText(CoveragePath)
+			.Replace("http://cobertura.sourceforge.net/xml/coverage-04.dtd", "missing.dtd", StringComparison.Ordinal);
+		report.Should().Contain("<!DOCTYPE coverage SYSTEM \"missing.dtd\">");
+		File.WriteAllText(CoveragePath, report);
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value!.Failures.Should().Equal(new GateFailure(
+			"Gate.LowCoverage", "Line coverage of these changed files is under 80%: src/UI/Program.cs (25%)."));
+	}
+
 	[Fact]
 	public async Task GateJobAsync_FileUnderSeveralClasses_CountsEachLineOnce()
 	{
