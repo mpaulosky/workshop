@@ -797,8 +797,7 @@ public sealed class DashboardCliTests : IDisposable
 
 		// Act
 		string answer = await ExchangeAsync(client.GetStream(), chunked ? LargeChunked(port) : LargeWithLength(port));
-		await stop.CancelAsync();
-		await serving;
+		await StopAsync(stop, serving);
 
 		// Assert
 		answer.Should().StartWith("HTTP/1.1 405 ")
@@ -832,8 +831,7 @@ public sealed class DashboardCliTests : IDisposable
 		string answer = await ReadToEndAsync(next.GetStream());
 		await body.StopAsync();
 		await sending;
-		await stop.CancelAsync();
-		await serving;
+		await StopAsync(stop, serving);
 
 		// Assert
 		limited.Should().BeTrue("reading a refused body has a limit");
@@ -861,8 +859,7 @@ public sealed class DashboardCliTests : IDisposable
 		bool limited = await clock.WaitForTimerAsync();
 		await clock.FireLatestAsync();
 		string answer = await ReadToEndAsync(client.GetStream());
-		await stop.CancelAsync();
-		await serving;
+		await StopAsync(stop, serving);
 
 		// Assert
 		limited.Should().BeTrue("reading a refused body has a limit");
@@ -901,8 +898,7 @@ public sealed class DashboardCliTests : IDisposable
 
 		using TcpClient next = await ConnectAsync(port);
 		string answer = await ExchangeAsync(next.GetStream(), Get(port));
-		await stop.CancelAsync();
-		int exitCode = await serving.WaitAsync(_patience, TestContext.Current.CancellationToken);
+		int exitCode = await StopAsync(stop, serving);
 
 		// Assert
 		reading.Should().BeTrue("the body is read, up to its limit");
@@ -929,8 +925,7 @@ public sealed class DashboardCliTests : IDisposable
 			keepsSending ? ChunkedHeaders(port) : StalledWithLength(port), TestContext.Current.CancellationToken);
 		Task sending = keepsSending ? body.SendAsync() : Task.CompletedTask;
 		bool reading = await clock.WaitForTimerAsync() && (!keepsSending || await body.WaitForLargeBodyAsync());
-		await stop.CancelAsync();
-		int exitCode = await serving.WaitAsync(_patience, TestContext.Current.CancellationToken);
+		int exitCode = await StopAsync(stop, serving);
 		await body.StopAsync();
 		await sending;
 
@@ -956,13 +951,19 @@ public sealed class DashboardCliTests : IDisposable
 
 		// Act
 		string answer = await ExchangeAsync(second.GetStream(), LargeWithLength(port));
-		await stop.CancelAsync();
-		await serving;
+		await StopAsync(stop, serving);
 
 		// Assert
 		limited.Should().BeTrue("reading a refused body has a limit");
 		answer.Should().StartWith("HTTP/1.1 405 ").And.EndWith("\r\n\r\nMethod not allowed");
 		clock.Made.Should().Equal(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
+	}
+
+	// Stops the dashboard and gives its exit code.
+	private static async Task<int> StopAsync(CancellationTokenSource stop, Task<int> serving)
+	{
+		await stop.CancelAsync();
+		return await serving.WaitAsync(_patience, TestContext.Current.CancellationToken);
 	}
 
 	private static async Task<TcpClient> ConnectAsync(int port)
