@@ -59,7 +59,8 @@ public sealed class LiveApproveProbeTests : IDisposable
 		await _git.Received().RunAsync(
 			Arg.Is<IReadOnlyList<string>>(args =>
 				args.SequenceEqual(Read(Worktree, "merge-base", "--is-ancestor", "origin/main", Head))),
-			Arg.Is<IReadOnlyDictionary<string, string>>(variables => Written(variables) == WorktreeGitTests.Variables),
+			Arg.Is<IReadOnlyDictionary<string, string>>(
+				variables => SortedPairs.Join(variables) == WorktreeGitTests.Variables),
 			Arg.Any<CancellationToken>());
 		await _pulls.Received(1).ListCheckRunsAsync(Head, Arg.Any<CancellationToken>());
 	}
@@ -148,12 +149,14 @@ public sealed class LiveApproveProbeTests : IDisposable
 			Arg.Is<IReadOnlyList<string>>(args => args.SequenceEqual(Read(
 				_root.Path, "for-each-ref", "--format=%(refname:lstrip=2) %(objectname)", "refs/heads/feature/42-*",
 				"refs/heads/fix/42-*"))),
-			Arg.Is<IReadOnlyDictionary<string, string>>(variables => Written(variables) == WorktreeGitTests.Variables),
+			Arg.Is<IReadOnlyDictionary<string, string>>(
+				variables => SortedPairs.Join(variables) == WorktreeGitTests.Variables),
 			Arg.Any<CancellationToken>());
 		await _git.Received().RunAsync(
 			Arg.Is<IReadOnlyList<string>>(args =>
 				args.SequenceEqual(Read(_root.Path, "merge-base", "--is-ancestor", "origin/main", NewHead))),
-			Arg.Is<IReadOnlyDictionary<string, string>>(variables => Written(variables) == WorktreeGitTests.Variables),
+			Arg.Is<IReadOnlyDictionary<string, string>>(
+				variables => SortedPairs.Join(variables) == WorktreeGitTests.Variables),
 			Arg.Any<CancellationToken>());
 		await _pulls.Received(1).ListCheckRunsAsync(NewHead, Arg.Any<CancellationToken>());
 	}
@@ -331,7 +334,7 @@ public sealed class LiveApproveProbeTests : IDisposable
 		List<(string Line, string? Variables)> calls = [];
 		CommandResult Answer(IReadOnlyList<string> args, IReadOnlyDictionary<string, string>? variables)
 		{
-			calls.Add((string.Join('|', args), variables is null ? null : Written(variables)));
+			calls.Add((string.Join('|', args), variables is null ? null : SortedPairs.Join(variables)));
 			string output = args.Contains("rev-parse") ? Head + "\n"
 				: args.Contains("for-each-ref") ? $"feature/42-add-user-search {Head}\n"
 				: string.Empty;
@@ -452,12 +455,6 @@ public sealed class LiveApproveProbeTests : IDisposable
 	private static string[] Read(string folder, params string[] command)
 	{
 		return ["-C", folder, .. WorktreeGitTests.Options.Split('|')[..^1], .. command];
-	}
-
-	private static string Written(IReadOnlyDictionary<string, string> variables)
-	{
-		return string.Join('|', variables.OrderBy(variable => variable.Key, StringComparer.Ordinal)
-			.Select(variable => $"{variable.Key}={variable.Value}"));
 	}
 
 	private LiveApproveProbe Probe()

@@ -894,7 +894,7 @@ public sealed class TighteningTests
 		},
 	};
 
-	// The code points a move's note hides (Pipeline.BreaksOrHides) that their Unicode category doesn't give away: each
+	// The code points a move's note hides (HiddenText.BreaksOrHides) that their Unicode category doesn't give away: each
 	// is a combining mark or a letter, so it's matched by value.
 	public static TheoryData<int> CodePointsHiddenByValue =>
 	[

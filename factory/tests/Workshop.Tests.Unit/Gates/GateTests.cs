@@ -482,10 +482,10 @@ public sealed class GateTests : IDisposable
 		// Arrange
 		Diff("M\0src/UI/Program.cs\0");
 		Coverage(("src/UI/Program.cs", [1, 0, 0, 0]));
-		string report = File.ReadAllText(CoveragePath)
+		string report = (await File.ReadAllTextAsync(CoveragePath, TestContext.Current.CancellationToken))
 			.Replace("http://cobertura.sourceforge.net/xml/coverage-04.dtd", "missing.dtd", StringComparison.Ordinal);
 		report.Should().Contain("<!DOCTYPE coverage SYSTEM \"missing.dtd\">");
-		File.WriteAllText(CoveragePath, report);
+		await File.WriteAllTextAsync(CoveragePath, report, TestContext.Current.CancellationToken);
 
 		// Act
 		Outcome<GateRun> outcome = await GateAsync();
@@ -5645,8 +5645,7 @@ public sealed class GateTests : IDisposable
 			.Select(arguments => (
 				string.Join('|', (IReadOnlyList<string>)arguments[0]!),
 				arguments[1] is IReadOnlyDictionary<string, string> variables
-					? string.Join('|', variables.OrderBy(variable => variable.Key, StringComparer.Ordinal)
-						.Select(variable => $"{variable.Key}={variable.Value}"))
+					? SortedPairs.Join(variables)
 					: null))];
 	}
 

@@ -114,6 +114,27 @@ public sealed partial class ScriptWiringTests
 		code.Split("testedTreeFolder").Should().HaveCount(2, "gate.cs names the folder once");
 	}
 
+	// gate.cs is the only place that builds the Gate a person runs: without the push it would refuse every one, and
+	// with the configured repository as its own trusted list a sandboxed command could name where a push goes.
+	[Fact]
+	public void GateScript_Gate_GetsThePushForTheTrustedRepository()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), "factory", "bin", "gate.cs");
+
+		// Act
+		string code = Compact(File.ReadAllText(path));
+
+		// Assert
+		const string Construction = "Gategate=new(";
+		code.Should().Contain(Construction);
+		string construction = code[code.IndexOf(Construction, StringComparison.Ordinal)..];
+		construction[..construction.IndexOf(';', StringComparison.Ordinal)].Should().Contain(
+			"branchPush:newGitBranchPush(git,settings?.Repository,"
+			+ "TrustedRepositories.Parse(Environment.GetEnvironmentVariable(TrustedRepositories.Variable)),"
+			+ "GateFolder.Cache())");
+	}
+
 	// clean.cs is the only place that builds the CleanCli a person runs: with the configured repository as its own
 	// trusted list a sandboxed command could name where branches are deleted, and a plain GhPullRequests would leave
 	// gh to read the repository from the checkout's origin.
