@@ -165,8 +165,8 @@ public sealed class QualityReviewSkillTests
 			+ "commands can write that folder, so copy only regular files, each with `command cp -P`, and never follow a "
 			+ "link. Before the copy, check that neither `factory/jobs` nor the job's folder is a link and that each file "
 			+ "is a regular file and no link, and after it check each copy the same way. When a check or a copy fails, stop "
-			+ "that job's replay: spawn no agent for it and tell the person. Never put the checkout or the copies anywhere else. "
-			+ "A reviewer or approver reads `review.diff` and the job's files, and needs no checkout.");
+			+ "that job's replay: spawn no agent for it and tell the person. Never put the checkout or the copies "
+			+ "anywhere else. A reviewer or approver reads `review.diff` and the job's files, and needs no checkout.");
 	}
 
 	// Git keeps a record of each checkout in the repository, so a folder removed first leaves records behind, and the
