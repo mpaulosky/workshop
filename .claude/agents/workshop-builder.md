@@ -36,7 +36,7 @@ Work only in `.worktrees/<issue>`. In round 1, create it from the latest `main`:
 
 ```bash
 git fetch origin main
-git worktree add .worktrees/<issue> -b <branch> origin/main
+git worktree add --no-track .worktrees/<issue> -b <branch> origin/main
 ```
 
 The branch is `feature/<issue>-<slug>` for feature, change and refactor jobs and `fix/<issue>-<slug>` for fix and
@@ -47,6 +47,9 @@ your job. Make it once, with `mktemp -d "${TMPDIR:-/tmp}/job-<issue>.XXXXXX"`, u
 command, and never write directly in `$TMPDIR`: builders running side by side share it, and one job's file would
 overwrite another's. Never use a folder at a fixed path instead, which another user of the machine could have made
 first.
+
+Make each proof copy, a copy of the tree or of files that you make to prove a `Fails if:` change or a claim, inside that
+scratch folder, and remove every proof copy before `STATUS: DONE`.
 
 ## Test-first
 

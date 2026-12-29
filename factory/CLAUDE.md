@@ -83,7 +83,8 @@
   repository: `CleanCli.PullRequests` gives `GhPullRequests` the runner `job.cs` uses (`CleanCli.Gh`, above), so
   `gh` takes nothing from the checkout's `origin`. `git branch -D` runs through `WorktreeGit.ChangeAsync`, `git
   worktree prune` through `PruneAsync` and `git worktree remove` through `RemoveUnchangedAsync`, each with no hook
-  (below).
+  (below). When `git branch -D` exits 0 and still writes an error, as when the config's lock keeps the branch's section
+  in it, `clean.cs` prints `WARNING local <branch>:` with git's error under the `DELETED local` line.
 - `job.cs new`, `next`, `move`, `merge` and `sync` also call GitHub to comment the start or move on the job's issue in
   one line (`IIssueTracker.CommentAsync`, the body as one `gh api -f` argument, which never reads a leading `@` as a
   file),

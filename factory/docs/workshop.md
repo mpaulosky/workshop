@@ -876,6 +876,21 @@ the format command first make the status command's two looks, and stop with `NO 
 another folder. Before any command but a `log`, the safe git command also refuses a link in the git dir that git would
 write through, with `LINK IN GIT DIR`.
 
+A sandboxed command's placeholder at the main checkout's `.git/config.lock` makes each write to that git config fail
+while the command runs. These steps write it, or would:
+
+- `git worktree add -b <branch> origin/main`, by the builder and at the start of a manual job, would save the branch's
+  upstream. Both give `--no-track`, so git writes no config and the lock doesn't stop them.
+- `git branch -D`, by `clean.cs`, removes the branch's section from the config. When git deletes the branch and can't
+  write the config, `clean.cs` prints git's error as `WARNING local <branch>:` under the `DELETED local` line. When git
+  doesn't delete the branch, it prints the error as `KEPT local <branch>:`.
+- `doctor.cs --fix` sets an unset `core.hooksPath`. When git can't, the pre-push hook stays `MISSING`, with the command
+  to run.
+- `git config core.hooksPath .github/hooks`, which a person runs once per clone, fails with git's own error: run it
+  again once the sandboxed command has ended.
+- `git worktree add <dir> -b <branch> origin/main`, as the main-checkout hook tells a session to run, still saves the
+  branch's upstream: give it `--no-track` too.
+
 ## The manual track
 
 Work a person wants to write by hand still goes through the pipeline, so it gets a spec, the checks, the reviewers and a

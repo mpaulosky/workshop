@@ -2016,8 +2016,8 @@ public sealed class BranchReviewSkillTests
 		+ "0.1, with no job started.")]
 	[InlineData("workshop", "### Start a manual job", "### Have the orchestrator write a manual job",
 		"Run both through the safe git command (Ground rules), for `.`: `fetch origin main`, then `worktree add "
-		+ ".worktrees/<n> -b <branch> origin/main`. When either fails, stop and tell the person that the job's worktree "
-		+ "couldn't be made, with no move to Build or to any other Stage, and never go on to step 5.")]
+		+ "--no-track .worktrees/<n> -b <branch> origin/main`. When either fails, stop and tell the person that the job's "
+		+ "worktree couldn't be made, with no move to Build or to any other Stage, and never go on to step 5.")]
 	[InlineData("branch-review", "## 1. Find the change", "The status command, here and in section 5",
 		"2. Run `fetch origin main`, then `diff --no-ext-diff --no-textconv origin/main...HEAD`, each through the safe "
 		+ "git command, for `.`. When either fails, stop the review and tell the person that the change couldn't be read, "
@@ -2095,13 +2095,14 @@ public sealed class BranchReviewSkillTests
 			"these are the commands the skill gives the safe git command");
 	}
 
-	private const string AddBranch = "worktree add .worktrees/7 -b fix/7-x origin/main";
+	private const string AddBranch = "worktree add --no-track .worktrees/7 -b fix/7-x origin/main";
+	private const string AddTrackingBranch = "worktree add .worktrees/7 -b fix/7-x origin/main";
 	private const string AddDetached = "worktree add --detach .worktrees/7 HEAD";
 	private const string Remove = "worktree remove .worktrees/7";
 	private const string RemoveForced = "worktree remove --force .worktrees/7";
 
 	private const string OnABranch =
-		"listed=2 files=.git a.txt \nhead=first branch=fix/7-x upstream=refs/heads/main a=one stored=one\n";
+		"listed=2 files=.git a.txt \nhead=first branch=fix/7-x upstream= a=one stored=one\n";
 
 	private const string Detached =
 		"listed=2 files=.git a.txt b.txt \nhead=local branch= upstream= a=one stored=one\n";
@@ -2171,9 +2172,10 @@ public sealed class BranchReviewSkillTests
 		{ "remove", Remove, false, 0, Gone, "defined" },
 		{ "remove", Remove, false, 0, Gone, "exported" },
 		{ "remove", Remove, false, 0, Gone, "aliases" },
-		// The shell already says a new branch tracks nothing, and the config names a filter.
+		// The shell already says a new branch tracks nothing, and the config names a filter. The command leaves
+		// --no-track out, which would hide a setting that no longer counts.
 		{
-			"add-inherited", AddBranch, true, 0,
+			"add-inherited", AddTrackingBranch, true, 0,
 			"listed=2 files=.git a.txt \nhead=first branch=fix/7-x upstream= a=one stored=one\n", ""
 		},
 		// The shell already says a file's mode doesn't count, the worktree's file has another mode, and the config names
@@ -2331,8 +2333,8 @@ public sealed class BranchReviewSkillTests
 	[Theory]
 	[InlineData("workshop", "### Start a manual job", "### Have the orchestrator write a manual job",
 		"Run both through the safe git command (Ground rules), for `.`: `fetch origin main`, then `worktree add "
-		+ ".worktrees/<n> -b <branch> origin/main`. When either fails, stop and tell the person that the job's worktree "
-		+ "couldn't be made, with no move to Build or to any other Stage, and never go on to step 5.")]
+		+ "--no-track .worktrees/<n> -b <branch> origin/main`. When either fails, stop and tell the person that the job's "
+		+ "worktree couldn't be made, with no move to Build or to any other Stage, and never go on to step 5.")]
 	[InlineData("workshop", "### End a manual job a reapply delivered", "### What changes for a manual job",
 		"list them for the person, and remove them only on their word. Remove the worktree with `worktree remove "
 		+ ".worktrees/<n>`, through the safe git command (Ground rules) for `.` with `<worktree>` `.worktrees/<n>`, and "
@@ -2368,7 +2370,7 @@ public sealed class BranchReviewSkillTests
 			skill == "workshop"
 				?
 				[
-					"a `worktree remove", "then `worktree add .worktrees/<n> -b <branch> origin/main",
+					"a `worktree remove", "then `worktree add --no-track .worktrees/<n> -b <branch> origin/main",
 					"with `worktree remove .worktrees/<n>",
 				]
 				:
@@ -2732,6 +2734,79 @@ public sealed class BranchReviewSkillTests
 				> "$SCRATCH/bin/git"
 			chmod +x "$SCRATCH/bin/git"
 		fi
+		""";
+
+	// What an add did in a scratch checkout, and what the same add without --no-track did in another one like it.
+	internal sealed record AddUnderTheLock(
+		int ControlExitCode, bool ControlKeptTheConfig, int ExitCode, string Error, bool KeptTheConfig, bool LockThere,
+		string Worktree)
+	{
+		public void ShouldMakeTheWorktreeAndWriteNoConfig(bool locked)
+		{
+			(ControlExitCode != 0).Should().Be(locked, "the lock has to stop the add that saves an upstream");
+			(locked || !ControlKeptTheConfig).Should().BeTrue("with no lock, that add has to write the config");
+			ExitCode.Should().Be(0, Error);
+			Worktree.Should().Be("branch=fix/7-x head=first\n", "origin/main is at first, and the checkout's main isn't");
+			KeptTheConfig.Should().BeTrue("the add writes no config");
+			LockThere.Should().Be(locked, "the add leaves the lock as it was");
+		}
+	}
+
+	// Runs a script that adds `.worktrees/7` on `fix/7-x` in a scratch checkout whose git config the row locks or not,
+	// and first, in a second one, the same script without --no-track.
+	internal static async Task<AddUnderTheLock> AddUnderTheLockAsync(string script, string row)
+	{
+		string scratch = Directory.CreateTempSubdirectory("config-lock-test-").FullName;
+		try
+		{
+			(int setupExit, _, string setupError) = await RunBashAsync(ConfigLockSetup, scratch, row);
+			setupExit.Should().Be(0, $"the scratch checkouts should be set up:\n{setupError}");
+			string before = await ConfigAsync("work");
+			(await ConfigAsync("control")).Should().Be(before, "both checkouts start in the same state");
+
+			(int controlExit, _, _) = await RunInAsync(
+				"control", script.Replace("--no-track ", string.Empty, StringComparison.Ordinal));
+			(int exit, _, string error) = await RunInAsync("work", script);
+			(_, string worktree, _) = await RunInAsync("work", """
+				echo "branch=$(git -C .worktrees/7 branch --show-current) head=$(git -C .worktrees/7 log -1 --format=%s)"
+				""");
+
+			return new AddUnderTheLock(
+				controlExit,
+				await ConfigAsync("control") == before,
+				exit,
+				error,
+				await ConfigAsync("work") == before,
+				File.Exists(Path.Combine(scratch, "work", ".git", "config.lock")),
+				worktree);
+		}
+		finally
+		{
+			Directory.Delete(scratch, recursive: true);
+		}
+
+		async Task<string> ConfigAsync(string checkout) => Convert.ToHexString(await File.ReadAllBytesAsync(
+			Path.Combine(scratch, checkout, ".git", "config"), TestContext.Current.CancellationToken));
+
+		Task<(int ExitCode, string Output, string Error)> RunInAsync(string checkout, string run) => RunBashAsync(
+			(row.EndsWith("-cdpath", StringComparison.Ordinal) ? "export CDPATH=\"$SCRATCH/control\"\n" : "")
+				+ $"builtin cd \"$SCRATCH/{checkout}\" || exit 99\n{run}",
+			scratch,
+			row);
+	}
+
+	private const string ConfigLockSetup = """
+		# Builds, twice, a checkout whose main is one commit ahead of origin/main, with its git config locked as a
+		# sandboxed command's placeholder locks it, by an empty file: $SCRATCH/control and $SCRATCH/work.
+		set -e
+		git init -q -b main "$SCRATCH/origin"; cd "$SCRATCH/origin"
+		printf 'one\n' > a.txt; git add a.txt; git commit -q -m first
+		for name in control work; do
+			git clone -q "$SCRATCH/origin" "$SCRATCH/$name"; cd "$SCRATCH/$name"
+			printf 'local\n' > b.txt; git add b.txt; git commit -q -m local
+			[[ $ROW != *-always ]] || git config branch.autoSetupMerge always
+			[[ $ROW != locked* ]] || : > .git/config.lock
+		done
 		""";
 
 	// Runs a script in the scratch folder, with a scratch HOME and none of the person's git settings.
