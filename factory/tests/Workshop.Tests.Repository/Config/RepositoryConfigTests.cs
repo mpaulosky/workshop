@@ -857,6 +857,7 @@ public sealed class RepositoryConfigTests
 	[InlineData("stat: no closing bracket")]
 	[InlineData("stat: a start that isn't digits", "200 12x45 " + BootId + "\n")]
 	[InlineData("another boot id")]
+	[InlineData("the boot id of the machine that runs the test")]
 	[InlineData("a boot id without its last character")]
 	[InlineData("a boot id with one more character")]
 	[InlineData("a boot id in upper case")]
@@ -889,6 +890,7 @@ public sealed class RepositoryConfigTests
 			"a reused process id" => $"200 99999 {BootId}\n",
 			"another process id inside" => $"400 12345 {BootId}\n",
 			"another boot id" => $"200 12345 {OtherBootId}\n",
+			"the boot id of the machine that runs the test" => $"200 12345 {BootIdOfThisMachine()}\n",
 			"a boot id without its last character" => $"200 12345 {BootId[..^1]}\n",
 			"a boot id with one more character" => $"200 12345 {BootId}0\n",
 			"a boot id in upper case" => $"200 12345 {BootId.ToUpperInvariant()}\n",
@@ -1483,6 +1485,14 @@ public sealed class RepositoryConfigTests
 			.And.NotContain("the walk stops there and the message runs, whatever runs above it")
 			.And.NotContain("must match a record by its process id and its start time from `/proc`.")
 			.And.NotContain("<process id> <start time>`");
+	}
+
+	// The hook takes the boot id from its tree, so the machine's own never matches there.
+	private static string BootIdOfThisMachine()
+	{
+		const string OnThisMachine = "/proc/sys/kernel/random/boot_id";
+		Assert.SkipUnless(File.Exists(OnThisMachine), "This machine has no boot id in /proc.");
+		return File.ReadAllText(OnThisMachine).Trim();
 	}
 
 	private static void ShouldHaveFailedWithAReason(HookResult result)
