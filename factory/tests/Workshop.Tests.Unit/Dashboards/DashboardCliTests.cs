@@ -32,6 +32,9 @@ public sealed class DashboardCliTests : IDisposable
 	// More than the socket buffers of both ends hold, so a client that sends it whole waits for the server to read it.
 	private const int LargeBody = 32 * 1024 * 1024;
 
+	// Ends a chunked body.
+	private static ReadOnlySpan<byte> LastChunk => "0\r\n\r\n"u8;
+
 	// Turns a hang into a failure: long enough that a slow machine doesn't reach it.
 	private static readonly TimeSpan _patience = TimeSpan.FromSeconds(30);
 
@@ -794,12 +797,18 @@ public sealed class DashboardCliTests : IDisposable
 			CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
 		Task<int> serving = Timed(port, clock).RunAsync(["--serve"], stop.Token);
 		using TcpClient client = await ConnectAsync(port);
+		byte[] request = chunked ? LargeChunked(port) : LargeWithLength(port);
 
 		// Act
-		string answer = await ExchangeAsync(client.GetStream(), chunked ? LargeChunked(port) : LargeWithLength(port));
+		// The socket buffers hide a server that stops reading near the end, so the end is held back: until it's sent, no
+		// answer may come. A server that reads to the end never answers here, however slow the machine.
+		await SendAsync(client.GetStream(), request[..^LastChunk.Length]);
+		bool answeredEarly = client.Client.Poll(TimeSpan.FromMilliseconds(250), SelectMode.SelectRead);
+		string answer = await ExchangeAsync(client.GetStream(), request[^LastChunk.Length..]);
 		await StopAsync(stop, serving);
 
 		// Assert
+		answeredEarly.Should().BeFalse("the body is read to its end");
 		answer.Should().StartWith("HTTP/1.1 405 ")
 			.And.Contain("\r\nAllow: GET, HEAD\r\n")
 			.And.Contain("\r\nConnection: close\r\n")
@@ -825,7 +834,7 @@ public sealed class DashboardCliTests : IDisposable
 		await refused.GetStream().WriteAsync(
 			keepsSending ? ChunkedHeaders(port) : StalledWithLength(port), TestContext.Current.CancellationToken);
 		Task sending = keepsSending ? body.SendAsync() : Task.CompletedTask;
-		bool limited = await clock.WaitForTimerAsync();
+		bool limited = await clock.WaitForTimerAsync() && (!keepsSending || await body.WaitForLargeBodyAsync());
 		await next.GetStream().WriteAsync(Get(port), TestContext.Current.CancellationToken);
 		await clock.FireLatestAsync();
 		string answer = await ReadToEndAsync(next.GetStream());
@@ -977,9 +986,14 @@ public sealed class DashboardCliTests : IDisposable
 	// connection that breaks fails the test with the client's own error.
 	private static async Task<string> ExchangeAsync(NetworkStream stream, byte[] request)
 	{
-		await stream.WriteAsync(request, TestContext.Current.CancellationToken).AsTask()
-			.WaitAsync(_patience, TestContext.Current.CancellationToken);
+		await SendAsync(stream, request);
 		return await ReadToEndAsync(stream);
+	}
+
+	private static Task SendAsync(NetworkStream stream, byte[] bytes)
+	{
+		return stream.WriteAsync(bytes, TestContext.Current.CancellationToken).AsTask()
+			.WaitAsync(_patience, TestContext.Current.CancellationToken);
 	}
 
 	private static async Task<string> ReadToEndAsync(NetworkStream stream)
@@ -1015,7 +1029,7 @@ public sealed class DashboardCliTests : IDisposable
 	{
 		IEnumerable<byte> chunks = Enumerable.Repeat(EndlessBody.Chunk, LargeBody / EndlessBody.ChunkSize)
 			.SelectMany(chunk => chunk);
-		return [.. ChunkedHeaders(port), .. chunks, .. "0\r\n\r\n"u8];
+		return [.. ChunkedHeaders(port), .. chunks, .. LastChunk];
 	}
 
 	// The headers and the first 9 bytes of a larger body, or of a larger chunk, for a client that then sends no more.
@@ -1105,7 +1119,13 @@ public sealed class DashboardCliTests : IDisposable
 
 		public static byte[] Chunk { get; } = [.. "10000\r\n"u8, .. new byte[ChunkSize], .. "\r\n"u8];
 
-		public async Task SendAsync()
+		// Off the test's own thread, since writes that never wait would keep it.
+		public Task SendAsync()
+		{
+			return Task.Run(SendUntilRefusedAsync, CancellationToken.None);
+		}
+
+		private async Task SendUntilRefusedAsync()
 		{
 			try
 			{
@@ -1119,7 +1139,7 @@ public sealed class DashboardCliTests : IDisposable
 					await stream.WriteAsync(Chunk, _stop.Token);
 				}
 			}
-			catch (Exception exception) when (exception is IOException or OperationCanceledException)
+			catch (Exception exception) when (exception is IOException or OperationCanceledException or ObjectDisposedException)
 			{
 				// The server closed the connection, or the test is done with it.
 			}
